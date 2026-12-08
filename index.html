@@ -353,6 +353,14 @@
     .meta { column-gap: 0.75rem; row-gap: 0.125rem; }
     .meta > span { white-space: nowrap; }
     .logged-out #desktop-nav, .logged-out #mobile-nav { display: none !important; }
+    @media (min-width: 1024px) { .lg\:grid-cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+    .sch-ghost { opacity: 0.4; }
+    .max-h-48 { max-height: 12rem; }
+    .w-6 { width: 1.5rem; } .h-6 { height: 1.5rem; } .w-9 { width: 2.25rem; } .h-9 { height: 2.25rem; } .w-10 { width: 2.5rem; }
+    .bg-white\/80 { background-color: rgba(255,255,255,0.8); }
+    .hover\:bg-white:hover { background-color: #fff; }
+    .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
+    .text-base { font-size: 1rem; line-height: 1.5rem; }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -648,7 +656,7 @@
           <i data-lucide="info" class="w-4 h-4 shrink-0 text-sky-600"></i><span></span>
         </div>
       </div>
-      <div id="schedule-content" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-start"></div>
+      <div id="schedule-content" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-start"></div>
     </section>
 
     <!-- 5. 代購 -->
@@ -729,6 +737,7 @@
   <div id="toast" class="hidden fixed top-16 right-4 z-50 max-w-xs bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
   <script>
     // ==========================================
     // 0. 設定
@@ -885,13 +894,16 @@
     // 4. 庫存計算
     // ==========================================
     // 從起點逐日扣用量；arrivals = [{d: 日數, q: 數量}]
-    function simulate(startNum, startPool, arrivals, rate, refNum) {
+    function simulate(startNum, startPool, arrivals, rate, refNum, consumeFrom) {
       const arr = arrivals.slice().sort((a, b) => a.d - b.d);
       let pool = startPool, i = 0, lastEmpty = null, remainAtRef = null, runOut = null;
-      const end = refNum + 3650;
+      const from = consumeFrom === undefined ? startNum : consumeFrom;
+      if (from === null) rate = 0;
+      const end = Math.max(refNum, from || 0) + 3650;
       for (let d = startNum; d <= end; d++) {
         while (i < arr.length && arr[i].d <= d) { pool += arr[i].q; i++; }
         if (d === refNum) remainAtRef = Math.max(0, pool);
+        if (d < from) continue;
         if (pool <= 0 && rate > 0) {
           if (d < refNum) { if (lastEmpty === null) lastEmpty = d; }
           else if (i >= arr.length || arr[i].d > d) { runOut = d; break; }
@@ -899,6 +911,7 @@
           lastEmpty = null;
         }
         if (rate <= 0 && d >= refNum) break;
+        if (rate <= 0) continue;
         pool -= rate;
         if (pool < 0) pool = 0;
       }
@@ -937,10 +950,46 @@
       db.schedules.forEach(s => touch(member(s.member_id), s.product_id));
       db.purchases.forEach(r => touch(member(r.member_id), r.product_id));
       db.counts.forEach(c => touch(member(c.member_id), c.product_id));
-      return Array.from(map.values()).map(b => ({ ...b, ...bucketMetrics(b) }));
+      const list = Array.from(map.values()).map(b => ({ ...b, ...bucketMetrics(b) }));
+      // 接續：後一項從前一項用完那天開始扣
+      db.schedules.filter(s => s.follows_id).forEach(s => {
+        const pre = db.schedules.find(x => x.id === s.follows_id);
+        const m = member(s.member_id), pm = pre && member(pre.member_id);
+        if (!pre || !m || !pm || groupKeyOf(m) !== groupKeyOf(pm)) return;
+        const b1 = list.find(x => x.groupKey === groupKeyOf(pm) && x.productId === pre.product_id);
+        const i2 = list.findIndex(x => x.groupKey === groupKeyOf(m) && x.productId === s.product_id);
+        if (!b1 || i2 < 0 || b1 === list[i2]) return;
+        const rate2 = Number(s.dose) * Number(s.days_per_week) / 7;
+        const startNum = b1.remain !== null && b1.remain <= 0 ? dayNum(ui.refDate) : (b1.runOut ? dayNum(b1.runOut) : null);
+        const b2 = list[i2];
+        list[i2] = { ...b2, ...bucketMetrics(b2, { consumers: [{ name: m.name, daily: rate2 }], consumeFrom: startNum }), chainPrev: b1.key, followSchedule: s };
+        b1.chainNext = list[i2].key;
+        b1.exhausted = b1.remain !== null && b1.remain <= 0;
+      });
+      return list;
+    }
+    function isEffectiveActive(s) {
+      if (s.status === ACTIVE) {
+        // 前一項有接續、且已吃完 → 不再計入
+        const next = db.schedules.find(x => x.follows_id === s.id);
+        if (next) {
+          const m = member(s.member_id);
+          const b = m && familyBuckets().find(x => x.groupKey === groupKeyOf(m) && x.productId === s.product_id);
+          if (b && b.exhausted) return false;
+        }
+        return Number(s.dose) > 0;
+      }
+      if (s.follows_id) {
+        const pre = db.schedules.find(x => x.id === s.follows_id);
+        const m = pre && member(pre.member_id);
+        const b = m && familyBuckets().find(x => x.groupKey === groupKeyOf(m) && x.productId === pre.product_id);
+        return !!(b && b.exhausted) && Number(s.dose) > 0;
+      }
+      return false;
     }
 
-    function bucketMetrics(b) {
+    function bucketMetrics(b, opt) {
+      opt = opt || {};
       const p = prod(b.productId);
       const inGroup = m => m && groupKeyOf(m) === b.groupKey;
       const consumersMap = new Map();
@@ -951,8 +1000,9 @@
         const daily = Number(s.dose) * Number(s.days_per_week) / 7;
         consumersMap.set(m.name, (consumersMap.get(m.name) || 0) + daily);
       });
-      const consumers = Array.from(consumersMap, ([name, daily]) => ({ name, daily }));
+      const consumers = opt.consumers || Array.from(consumersMap, ([name, daily]) => ({ name, daily }));
       const daily = consumers.reduce((a, c) => a + c.daily, 0);
+      const consumeFrom = opt.consumeFrom;
 
       const purchases = db.purchases.filter(r => r.product_id === b.productId && inGroup(member(r.member_id)));
       const counts = db.counts.filter(c => c.product_id === b.productId && inGroup(member(c.member_id)));
@@ -967,10 +1017,10 @@
         const qty = validCounts.filter(c => c.counted_on === last).reduce((a, c) => a + Number(c.qty), 0);
         baseline = { date: last, qty };
         const after = arrivals.filter(a => a.d > dayNum(last));
-        ({ remain, runOut } = simulate(dayNum(last), qty, after, daily, refNum));
+        ({ remain, runOut } = simulate(dayNum(last), qty, after, daily, refNum, consumeFrom));
       } else if (arrivals.length) {
         const first = Math.min(...arrivals.map(a => a.d));
-        ({ remain, runOut } = simulate(first, 0, arrivals, daily, refNum));
+        ({ remain, runOut } = simulate(first, 0, arrivals, daily, refNum, consumeFrom));
       }
 
       const priced = purchases.filter(r => Number(r.paid_unit_price) > 0 && pillsOf(p) > 0)
@@ -1017,7 +1067,7 @@
     }
 
     function memberDailyCost(m) {
-      return db.schedules.filter(s => s.member_id === m.id && s.status === ACTIVE && Number(s.dose) > 0)
+      return db.schedules.filter(s => s.member_id === m.id && isEffectiveActive(s))
         .reduce((sum, s) => {
           const b = familyBuckets().find(x => x.groupKey === groupKeyOf(m) && x.productId === s.product_id);
           const unit = b ? b.unitPrice : 0;
@@ -1097,7 +1147,23 @@
     // 7. 補貨提醒
     // ==========================================
     function allReminderItems() {
-      return [...familyBuckets(), ...db.pitems.map(proxyMetrics)];
+      const fam = familyBuckets();
+      const out = [];
+      fam.forEach(b => {
+        if (b.chainPrev) return;                 // 併到前一項那列
+        if (!b.chainNext) { out.push(b); return; }
+        const n = fam.find(x => x.key === b.chainNext);
+        if (!n) { out.push(b); return; }
+        const total = (b.remain || 0) + (n.remain || 0);
+        const st = statusOf(n.daily, b.remain === null && n.remain === null ? null : total, n.runOut || b.runOut, n.lead);
+        out.push({
+          ...b, chain: true, next: n, ...st,
+          runOut: n.runOut || b.runOut,
+          name: b.exhausted ? `${n.name}（接續 ${b.name}）` : `${b.name} → ${n.name}`,
+          consumers: b.exhausted ? n.consumers : b.consumers
+        });
+      });
+      return [...out, ...db.pitems.map(proxyMetrics)];
     }
 
     function renderReminders() {
@@ -1147,6 +1213,12 @@
       return '未排入每日服用';
     }
     function remainText(x) {
+      if (x.chain) {
+        const n = x.next;
+        if (x.exhausted) return `剩 ${num1(n.remain || 0)} 顆`;
+        const d1 = x.daily > 0 && x.remain !== null ? Math.floor(x.remain / x.daily) : null;
+        return `剩 ${num1(x.remain || 0)} 顆${d1 !== null ? `（${d1} 天）` : ''} → 接 ${num1(n.remain || 0)} 顆`;
+      }
       const unit = x.kind === 'proxy' ? x.unit : '顆';
       if (x.remain === null) return x.pending.length ? `${x.pending.length} 筆未到貨` : '尚無到貨或盤點';
       return `剩 ${num1(x.remain)} ${unit}`;
@@ -1820,23 +1892,38 @@
     // ==========================================
     // 11. 家人排程
     // ==========================================
-    function classifySlot(t) {
-      if (!t) return 'noon';
-      if (t.includes('早')) return 'morning';
-      if (t.includes('睡')) return 'bedtime';
-      if (t.includes('晚')) return 'evening';
-      return 'noon';
+    const SLOT_META = {
+      '早上（空腹）': { title: '早上空腹', icon: 'sunrise', head: 'bg-amber-50 text-amber-900 border-amber-100', badge: 'bg-amber-100 text-amber-800' },
+      '午餐前30分': { title: '午餐前', icon: 'sun', head: 'bg-sky-50 text-sky-900 border-sky-100', badge: 'bg-sky-100 text-sky-800' },
+      '午餐後': { title: '午餐後', icon: 'sun', head: 'bg-teal-50 text-teal-900 border-teal-100', badge: 'bg-teal-100 text-teal-800' },
+      '晚餐後': { title: '晚餐後', icon: 'sunset', head: 'bg-indigo-50 text-indigo-900 border-indigo-100', badge: 'bg-indigo-100 text-indigo-800' },
+      '睡前': { title: '睡前', icon: 'moon', head: 'bg-slate-100 text-slate-900 border-slate-200', badge: 'bg-slate-200 text-slate-800' }
+    };
+    const STATUS_CHOICES = [ACTIVE, '偶爾吃', '暫停', '不計算庫存'];
+    const DAY_CHOICES = [[7, '每天'], [3, '一三五'], [1, '每週一次']];
+    function slotOf(t) {
+      if (TIME_SLOTS.includes(t)) return t;
+      if (!t) return '午餐後';
+      if (t.includes('早')) return '早上（空腹）';
+      if (t.includes('前')) return '午餐前30分';
+      if (t.includes('睡')) return '睡前';
+      if (t.includes('晚')) return '晚餐後';
+      return '午餐後';
     }
     function timingLabel(s) {
+      if (s.follows_id && s.status !== ACTIVE) {
+        const pre = db.schedules.find(x => x.id === s.follows_id);
+        const pp = pre && prod(pre.product_id);
+        return isEffectiveActive(s) ? '接續中' : `接在 ${pp ? pp.brand.slice(0, 14) : '前一項'} 之後`;
+      }
       if (s.status !== ACTIVE) return s.status || '暫停';
-      if (Number(s.days_per_week) === 1) return '每週 1 次';
-      if (Number(s.days_per_week) === 3) return '一三五';
-      if (Number(s.days_per_week) < 7) return `每週 ${s.days_per_week} 天`;
-      if (s.time_slot.includes('空腹')) return '空腹';
-      if (s.time_slot.includes('前')) return '餐前 30 分';
-      if (s.time_slot.includes('後')) return '飯後';
-      return s.time_slot;
+      const d = Number(s.days_per_week);
+      if (d === 1) return '每週 1 次';
+      if (d === 3) return '一三五';
+      if (d < 7) return `每週 ${d} 天`;
+      return '每天';
     }
+    let _sortables = [];
     function renderSchedule() {
       if (!db.members.some(m => m.id === ui.activeMember)) ui.activeMember = db.members[0]?.id || null;
       $('member-tabs').innerHTML = db.members.map(m => `
@@ -1846,101 +1933,175 @@
 
       const cur = member(ui.activeMember);
       const note = $('schedule-shared-note');
-      if (cur) {
-        const g = getGroups().find(x => x.key === groupKeyOf(cur));
-        if (g && g.members.length > 1) {
-          note.classList.remove('hidden');
-          note.querySelector('span').textContent = `${g.members.map(m => m.name).join('、')} 共用「${g.label}」庫存，每日用量合併計算補貨日；花費仍分開算。`;
-        } else note.classList.add('hidden');
-      } else note.classList.add('hidden');
+      const g = cur && getGroups().find(x => x.key === groupKeyOf(cur));
+      if (g && g.members.length > 1) {
+        note.classList.remove('hidden');
+        note.querySelector('span').textContent = `${g.members.map(m => m.name).join('、')} 共用「${g.label}」庫存，每日用量合併計算補貨日。小卡可以拖到別的時段（手機長按後拖）。`;
+      } else {
+        note.classList.remove('hidden');
+        note.querySelector('span').textContent = '小卡可以拖到別的時段（手機長按後拖），點小卡可以修改。';
+      }
 
       const list = cur ? db.schedules.filter(s => s.member_id === cur.id) : [];
       const editable = canWrite(cur);
-      const slots = [
-        { key: 'morning', title: '早上', icon: 'sunrise', head: 'bg-amber-50 text-amber-900 border-amber-100', badge: 'bg-amber-100 text-amber-800' },
-        { key: 'noon', title: '中午', icon: 'sun', head: 'bg-teal-50 text-teal-900 border-teal-100', badge: 'bg-teal-100 text-teal-800' },
-        { key: 'evening', title: '晚上', icon: 'sunset', head: 'bg-indigo-50 text-indigo-900 border-indigo-100', badge: 'bg-indigo-100 text-indigo-800' },
-        { key: 'bedtime', title: '睡前', icon: 'moon', head: 'bg-slate-100 text-slate-900 border-slate-200', badge: 'bg-slate-200 text-slate-800' }
-      ];
       const buckets = familyBuckets();
       const unitOf = s => { const b = buckets.find(x => x.groupKey === groupKeyOf(cur) && x.productId === s.product_id); return b ? b.unitPrice : 0; };
-      $('schedule-content').innerHTML = slots.map(slot => {
-        const items = list.filter(s => classifySlot(s.time_slot) === slot.key);
-        const act = items.filter(s => s.status === ACTIVE && Number(s.dose) > 0);
+      $('schedule-content').innerHTML = TIME_SLOTS.map(slot => {
+        const meta = SLOT_META[slot];
+        const items = list.filter(s => slotOf(s.time_slot) === slot);
+        const act = items.filter(isEffectiveActive);
         const pills = act.reduce((a, s) => a + Number(s.dose), 0);
         const cost = act.reduce((a, s) => a + unitOf(s) * Number(s.dose) * Number(s.days_per_week) / 7, 0);
         return `
           <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-            <div class="${slot.head} px-3.5 py-2.5 border-b flex items-center justify-between">
-              <div class="flex items-center gap-1.5 font-bold text-sm"><i data-lucide="${slot.icon}" class="w-4 h-4"></i><span>${slot.title}</span></div>
-              <div class="text-[11px] font-semibold">${num1(pills)} 顆 · $${num1(cost)}/日</div>
+            <div class="${meta.head} px-3 py-2 border-b">
+              <div class="flex items-center justify-between gap-1">
+                <div class="flex items-center gap-1.5 font-bold text-sm whitespace-nowrap"><i data-lucide="${meta.icon}" class="w-4 h-4"></i><span>${meta.title}</span></div>
+                ${editable ? `<button data-sch-add="${esc(slot)}" title="在這個時段新增" class="w-6 h-6 rounded-lg bg-white/80 hover:bg-white border border-slate-200 flex items-center justify-center shrink-0"><i data-lucide="plus" class="w-3.5 h-3.5"></i></button>` : ''}
+              </div>
+              <div class="text-[11px] font-semibold opacity-80 mt-0.5">${num1(pills)} 顆 · $${num1(cost)}/日</div>
             </div>
-            <div class="p-2.5 space-y-2 flex-1">
-              ${items.length === 0 ? '<div class="py-6 text-center text-xs text-slate-400">這個時段沒有安排</div>' : items.map(s => {
+            <div class="sch-list p-2.5 space-y-2 flex-1" data-slot="${esc(slot)}" style="min-height:64px">
+              ${items.map(s => {
                 const p = prod(s.product_id);
-                const on = s.status === ACTIVE;
+                const on = isEffectiveActive(s);
                 const dc = on ? unitOf(s) * Number(s.dose) * Number(s.days_per_week) / 7 : 0;
                 return `
-                  <div class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 space-y-1.5 ${on ? '' : 'opacity-50'}">
+                  <div data-sch-card="${s.id}" class="sch-card cursor-pointer rounded-xl border border-slate-100 bg-slate-50/70 hover:border-teal-300 p-2.5 space-y-1.5 ${on ? '' : 'opacity-60'}">
                     <div class="flex items-start justify-between gap-1.5">
                       <div class="text-xs font-bold text-slate-900 leading-snug">${esc(p ? p.brand : s.product_id)}</div>
-                      <span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${slot.badge}">${num1(s.dose)} 顆</span>
+                      <span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${meta.badge}">${num1(s.dose)} 顆</span>
                     </div>
-                    <div class="flex items-center justify-between text-[11px] text-slate-500">
-                      <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-medium text-slate-600">${esc(timingLabel(s))}</span>
-                      <span>${unitOf(s) > 0 ? `$${num1(dc)}/日` : '未計價'}</span>
+                    <div class="flex items-center justify-between gap-1 text-[11px] text-slate-500">
+                      <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-medium text-slate-600 truncate">${esc(timingLabel(s))}</span>
+                      <span class="whitespace-nowrap">${on && unitOf(s) > 0 ? `$${num1(dc)}/日` : ''}</span>
                     </div>
-                    ${editable ? `
-                    <div class="flex items-center justify-end gap-1 pt-1 border-t border-slate-200/60">
-                      <button data-sch-edit="${s.id}" class="p-1 rounded text-slate-400 hover:text-teal-700 hover:bg-teal-50" title="修改"><i data-lucide="pencil" class="w-3 h-3"></i></button>
-                      <button data-sch-toggle="${s.id}" class="px-2 py-0.5 rounded text-[10px] font-medium border ${on ? 'bg-teal-50 text-teal-700 border-teal-200' : 'bg-white text-slate-600 border-slate-200'}">${on ? '服用中' : '已暫停'}</button>
-                      <button data-sch-del="${s.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="移除"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
-                    </div>` : ''}
                   </div>`;
               }).join('')}
             </div>
           </div>`;
       }).join('');
+
+      _sortables.forEach(x => x.destroy());
+      _sortables = [];
+      if (editable && window.Sortable) {
+        document.querySelectorAll('#schedule-content .sch-list').forEach(el => {
+          _sortables.push(Sortable.create(el, {
+            group: 'sched', animation: 150, delay: 200, delayOnTouchOnly: true, draggable: '.sch-card',
+            ghostClass: 'sch-ghost',
+            onEnd: async evt => {
+              if (evt.from === evt.to) return;
+              const id = evt.item.dataset.schCard, slot = evt.to.dataset.slot;
+              await write(sb.from('schedules').update({ time_slot: slot }).eq('id', id), `已移到「${SLOT_META[slot].title}」`);
+            }
+          }));
+        });
+      }
     }
 
-    function openScheduleModal(sch) {
+    function openScheduleModal(sch, presetSlot) {
       const cur = member(sch ? sch.member_id : ui.activeMember);
       if (!cur) { showToast('請先新增成員'); return; }
-      const opts = db.products.map(p => `<option value="${esc(p.id)}" ${sch && sch.product_id === p.id ? 'selected' : ''}>${esc(p.brand)}（${pillsOf(p)} 顆）</option>`).join('');
+      const st = {
+        productId: sch ? sch.product_id : '',
+        slot: sch ? slotOf(sch.time_slot) : (presetSlot || '午餐後'),
+        dose: sch ? Number(sch.dose) : 1,
+        days: sch ? Number(sch.days_per_week) : 7,
+        status: sch ? (sch.follows_id && sch.status !== ACTIVE ? '__follow__' : (STATUS_CHOICES.includes(sch.status) ? sch.status : (sch.status === ACTIVE ? ACTIVE : '暫停'))) : ACTIVE,
+        follows: sch ? (sch.follows_id || '') : ''
+      };
+      const others = db.schedules.filter(x => x.member_id === cur.id && (!sch || x.id !== sch.id));
+      const chip = (on) => `px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${on ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-600 border-slate-200'}`;
       openModal(sch ? `修改「${cur.name}」的服用項目` : `幫「${cur.name}」新增服用項目`, `
-        <form id="sch-form" class="space-y-3">
+        <div id="sp-root" class="space-y-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">保健食品</label>
-            <select id="sch-product" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2">${opts}</select>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">保健食品（打字搜尋）</label>
+            <input id="sp-search" type="search" placeholder="例如：鋅、魚油、PS" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            <div id="sp-list" class="mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-slate-200 divide-y"></div>
+            <button type="button" id="sp-new" class="mt-1.5 text-[11px] text-teal-700 font-semibold hover:underline">找不到？新增品項</button>
           </div>
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">服用時段</label>
-              <select id="sch-time" class="w-full text-sm border border-slate-200 rounded-xl px-2 py-2">${TIME_SLOTS.map(t => `<option ${sch && sch.time_slot === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
-            </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">時段</label>
+            <div id="sp-slot" class="flex flex-wrap gap-1.5"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">一次幾顆</label>
-              <input id="sch-dose" type="number" step="0.5" min="0.5" value="${sch ? Number(sch.dose) : 1}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+              <div class="flex items-center gap-2">
+                <button type="button" id="sp-minus" class="w-9 h-9 rounded-xl border border-slate-200 text-lg font-bold text-slate-700">－</button>
+                <span id="sp-dose" class="w-10 text-center text-base font-bold text-slate-900"></span>
+                <button type="button" id="sp-plus" class="w-9 h-9 rounded-xl border border-slate-200 text-lg font-bold text-slate-700">＋</button>
+              </div>
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">每週幾天</label>
-              <input id="sch-days" type="number" min="1" max="7" value="${sch ? sch.days_per_week : 7}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+              <label class="block text-xs font-semibold text-slate-700 mb-1">頻率</label>
+              <div id="sp-days" class="flex flex-wrap gap-1.5"></div>
             </div>
           </div>
-          <div class="flex justify-end gap-2 pt-2">
-            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">${sch ? '儲存' : '加入排程'}</button>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">狀態</label>
+            <div id="sp-status" class="flex flex-wrap gap-1.5"></div>
           </div>
-        </form>`);
-      $('sch-form').addEventListener('submit', async e => {
-        e.preventDefault();
+          <div id="sp-follow-wrap" class="${st.status === '__follow__' ? '' : 'hidden'}">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">接在哪一項後面（前一項吃完自動開始）</label>
+            <select id="sp-follow" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2">
+              <option value="">請選擇</option>
+              ${others.map(o => `<option value="${o.id}" ${st.follows === o.id ? 'selected' : ''}>${esc(prod(o.product_id)?.brand || o.product_id)}（${esc(SLOT_META[slotOf(o.time_slot)].title)}）</option>`).join('')}
+            </select>
+          </div>
+          <div class="flex justify-between gap-2 pt-2 border-t border-slate-100">
+            ${sch ? '<button type="button" id="sp-del" class="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">移除</button>' : '<span></span>'}
+            <div class="flex gap-2">
+              <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+              <button type="button" id="sp-save" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">${sch ? '儲存' : '加入排程'}</button>
+            </div>
+          </div>
+        </div>`);
+
+      const draw = () => {
+        const q = $('sp-search').value.trim().toLowerCase();
+        const ps = db.products.filter(p => !q || [p.brand, p.category, p.ingredient].some(t => (t || '').toLowerCase().includes(q)));
+        const sel = prod(st.productId);
+        const shown = sel ? [sel, ...ps.filter(p => p !== sel)] : ps;
+        $('sp-list').innerHTML = shown.length ? shown.slice(0, 60).map(p => `
+          <button type="button" data-pick="${esc(p.id)}" class="w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 ${p.id === st.productId ? 'bg-teal-50 text-teal-800 font-bold' : 'hover:bg-slate-50 text-slate-700'}">
+            <span class="truncate">${esc(p.brand)}</span><span class="shrink-0 text-[10px] text-slate-400">${pillsOf(p)} 顆</span>
+          </button>`).join('') : '<div class="px-3 py-3 text-xs text-slate-400">找不到符合的品項</div>';
+        $('sp-slot').innerHTML = TIME_SLOTS.map(t => `<button type="button" data-slot-pick="${esc(t)}" class="${chip(st.slot === t)}">${SLOT_META[t].title}</button>`).join('');
+        $('sp-dose').textContent = num1(st.dose);
+        $('sp-days').innerHTML = DAY_CHOICES.map(([n, l]) => `<button type="button" data-days="${n}" class="${chip(st.days === n)}">${l}</button>`).join('');
+        $('sp-status').innerHTML = [...STATUS_CHOICES, '__follow__'].map(v => `<button type="button" data-status="${esc(v)}" class="${chip(st.status === v)}">${v === '__follow__' ? '接續前一項' : v}</button>`).join('');
+        $('sp-follow-wrap').classList.toggle('hidden', st.status !== '__follow__');
+      };
+      draw();
+      $('sp-search').addEventListener('input', draw);
+      $('sp-root').addEventListener('click', e => {
+        const pk = e.target.closest('[data-pick]'); if (pk) { st.productId = pk.dataset.pick; draw(); return; }
+        const sl = e.target.closest('[data-slot-pick]'); if (sl) { st.slot = sl.dataset.slotPick; draw(); return; }
+        const dy = e.target.closest('[data-days]'); if (dy) { st.days = Number(dy.dataset.days); draw(); return; }
+        const ss = e.target.closest('[data-status]'); if (ss) { st.status = ss.dataset.status; draw(); return; }
+      });
+      $('sp-minus').addEventListener('click', () => { st.dose = Math.max(0.5, st.dose - (st.dose > 1 ? 1 : 0.5)); draw(); });
+      $('sp-plus').addEventListener('click', () => { st.dose = st.dose < 1 ? 1 : st.dose + 1; draw(); });
+      $('sp-follow').addEventListener('change', e => { st.follows = e.target.value; });
+      $('sp-new').addEventListener('click', () => { closeModal(); openAddProductModal(); });
+      $('sp-save').addEventListener('click', async () => {
+        if (!st.productId) { showToast('請先選品項'); return; }
+        if (st.status === '__follow__' && !st.follows) { showToast('請選要接在哪一項後面'); return; }
         const row = {
-          member_id: cur.id, product_id: $('sch-product').value, time_slot: $('sch-time').value,
-          dose: Number($('sch-dose').value) || 1, days_per_week: Math.min(7, Math.max(1, Number($('sch-days').value) || 7))
+          member_id: cur.id, product_id: st.productId, time_slot: st.slot, dose: st.dose, days_per_week: st.days,
+          status: st.status === '__follow__' ? '接續' : st.status,
+          follows_id: st.status === '__follow__' ? st.follows : null
         };
         closeModal();
         if (sch) await write(sb.from('schedules').update(row).eq('id', sch.id), '已更新排程');
-        else await write(sb.from('schedules').insert({ ...row, status: ACTIVE }), '已加入排程');
+        else await write(sb.from('schedules').insert(row), '已加入排程');
+      });
+      if (sch) $('sp-del').addEventListener('click', async e => {
+        const b = e.currentTarget;
+        if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = '再按一次移除'; return; }
+        closeModal();
+        await write(sb.from('schedules').delete().eq('id', sch.id), '已從排程移除');
       });
     }
 
@@ -2374,8 +2535,9 @@
       $('reminder-list').addEventListener('click', e => {
         const b = e.target.closest('[data-action]');
         if (!b) return;
-        const x = findReminder(b.dataset.id);
+        let x = findReminder(b.dataset.id);
         if (!x) return;
+        if (x.chain && x.exhausted) x = x.next;
         if (b.dataset.action === 'ics') {
           if (!x.remindDate) { showToast('沒有每日用量或庫存資料，無法排提醒日'); return; }
           icsFor([x], `補貨提醒_${x.name.replace(/[^\w一-龥]/g, '_')}.ics`);
@@ -2415,20 +2577,11 @@
       $('member-tabs').addEventListener('click', e => { const b = e.target.closest('[data-member]'); if (b) { ui.activeMember = b.dataset.member; renderCurrent(); } });
       $('btn-add-schedule').addEventListener('click', () => openScheduleModal(null));
       $('btn-manage-members').addEventListener('click', openMembersModal);
-      $('schedule-content').addEventListener('click', async e => {
-        const t = e.target.closest('[data-sch-toggle]');
-        if (t) {
-          const s = db.schedules.find(x => x.id === t.dataset.schToggle);
-          if (s) await write(sb.from('schedules').update({ status: s.status === ACTIVE ? '停用' : ACTIVE }).eq('id', s.id));
-          return;
-        }
-        const ed = e.target.closest('[data-sch-edit]');
-        if (ed) { openScheduleModal(db.schedules.find(x => x.id === ed.dataset.schEdit)); return; }
-        const d = e.target.closest('[data-sch-del]');
-        if (d) {
-          if (d.dataset.confirm !== '1') { d.dataset.confirm = '1'; d.classList.add('text-rose-600'); showToast('再點一次移除'); return; }
-          await write(sb.from('schedules').delete().eq('id', d.dataset.schDel), '已從排程移除');
-        }
+      $('schedule-content').addEventListener('click', e => {
+        const add = e.target.closest('[data-sch-add]');
+        if (add) { openScheduleModal(null, add.dataset.schAdd); return; }
+        const card = e.target.closest('[data-sch-card]');
+        if (card && canWrite(member(ui.activeMember))) openScheduleModal(db.schedules.find(x => x.id === card.dataset.schCard));
       });
 
       // 代購
