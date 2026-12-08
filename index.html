@@ -481,6 +481,7 @@
       </div>
 
       <div id="reminder-list"></div>
+      <p class="text-center pt-2"><button id="btn-update" class="text-[11px] text-slate-400 underline"><span id="app-version"></span>・更新到最新版</button></p>
     </section>
 
     <!-- 2. 拍照記一筆 -->
@@ -753,6 +754,7 @@
     // ==========================================
     // 0. 設定
     // ==========================================
+    const APP_VERSION = 'v2.1';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1172,6 +1174,7 @@
     }
     function renderCurrent() {
       const t = ui.tab;
+      if ($('app-version')) $('app-version').textContent = APP_VERSION;
       ui.refDate = todayStr();
       renderHeader();
       if (t === 'reminders') renderReminders();
@@ -2034,12 +2037,122 @@
       };
     }
     function openAddProductModal() {
-      openModal('新增品項', productFormHtml(null) + '<p class="text-[11px] text-slate-500">新增後可在「家人排程」排入服用，或在「拍照記一筆」記購買。</p>');
-      $('prod-form').addEventListener('submit', async e => {
-        e.preventDefault();
-        const f = readProductForm();
+      const ms = writableMembers();
+      const st = { pickId: '', who: new Set(), slot: '午餐後', dose: 1, status: ACTIVE };
+      const chip = on => `px-2.5 py-1.5 rounded-full text-xs font-semibold border ${on ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-600 border-slate-200'}`;
+      openModal('新增品項', `
+        <div id="ap-root" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">品名（打字會先找已經有的品項）</label>
+            <input id="ap-brand" type="text" placeholder="例如：NOW 鎂、魚油、UC-II" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            <div id="ap-suggest" class="mt-1.5 rounded-xl border border-slate-200 divide-y hidden"></div>
+            <div id="ap-picked" class="hidden mt-1.5 text-xs rounded-xl bg-teal-50 text-teal-800 px-3 py-2 flex items-center justify-between gap-2"></div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">給誰吃（可以選好幾個）</label>
+            <div id="ap-who" class="flex flex-wrap gap-1.5"></div>
+          </div>
+          <div id="ap-sched" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">什麼時候吃</label>
+              <div id="ap-slot" class="flex flex-wrap gap-1.5"></div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">一次幾顆</label>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="ap-minus" class="w-9 h-9 rounded-xl border border-slate-200 text-lg font-bold">－</button>
+                  <span id="ap-dose" class="w-10 text-center text-base font-bold text-slate-900"></span>
+                  <button type="button" id="ap-plus" class="w-9 h-9 rounded-xl border border-slate-200 text-lg font-bold">＋</button>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">狀態</label>
+                <div id="ap-status" class="flex flex-wrap gap-1.5"></div>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">手上現在有幾顆（選填，會當成今天的盤點）</label>
+              <input id="ap-count" type="number" min="0" step="1" placeholder="例如：120" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div id="ap-new" class="space-y-3 pt-2 border-t border-slate-100">
+            <div class="text-xs font-bold text-slate-700">新品項的資料</div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">成分種類</label><input id="ap-cat" type="text" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" /></div>
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">每瓶顆數</label><input id="ap-qty" type="number" min="1" value="60" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" /></div>
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">參考瓶價 NT$</label><input id="ap-price" type="number" min="0" value="0" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" /></div>
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">提前幾天提醒</label><input id="ap-lead" type="number" min="0" value="14" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" /></div>
+            </div>
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">成分備註</label><textarea id="ap-ing" rows="2" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2"></textarea></div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+            <button type="button" id="ap-save" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
+          </div>
+        </div>`);
+      const draw = () => {
+        $('ap-who').innerHTML = ms.map(m => `<button type="button" data-who="${m.id}" class="${chip(st.who.has(m.id))} flex items-center gap-1">${avatarHtml(m.name, 'sm')}${esc(m.name)}</button>`).join('');
+        $('ap-slot').innerHTML = TIME_SLOTS.map(t => `<button type="button" data-slot="${esc(t)}" class="${chip(st.slot === t)}">${SLOT_META[t].title}</button>`).join('');
+        $('ap-status').innerHTML = [ACTIVE, '偶爾吃'].map(v => `<button type="button" data-st="${esc(v)}" class="${chip(st.status === v)}">${v}</button>`).join('');
+        $('ap-dose').textContent = num1(st.dose);
+        $('ap-sched').classList.toggle('hidden', st.who.size === 0);
+        $('ap-new').classList.toggle('hidden', !!st.pickId);
+        const p = prod(st.pickId);
+        $('ap-picked').classList.toggle('hidden', !p);
+        if (p) $('ap-picked').innerHTML = `<span>用已經有的：<strong>${esc(p.brand)}</strong>（${pillsOf(p)} 顆）</span><button type="button" id="ap-unpick" class="underline">改成新增</button>`;
+      };
+      const suggest = () => {
+        const q = $('ap-brand').value.trim().toLowerCase();
+        const box = $('ap-suggest');
+        if (!q || st.pickId) { box.classList.add('hidden'); return; }
+        const hits = db.products.filter(p => [p.brand, p.category, p.ingredient].some(t => (t || '').toLowerCase().includes(q))).slice(0, 6);
+        if (!hits.length) { box.classList.add('hidden'); return; }
+        box.classList.remove('hidden');
+        box.innerHTML = `<div class="px-3 py-1.5 text-[11px] text-slate-500">是不是這個？點一下就用已經有的品項</div>` + hits.map(p => `
+          <button type="button" data-pick="${esc(p.id)}" class="w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-slate-50">
+            <span class="truncate text-slate-800">${esc(p.brand)}</span><span class="shrink-0 text-[10px] text-slate-400">${pillsOf(p)} 顆</span>
+          </button>`).join('');
+      };
+      draw();
+      $('ap-brand').addEventListener('input', suggest);
+      $('ap-root').addEventListener('click', e => {
+        const pk = e.target.closest('[data-pick]');
+        if (pk) { st.pickId = pk.dataset.pick; $('ap-brand').value = prod(st.pickId).brand; $('ap-suggest').classList.add('hidden'); draw(); return; }
+        if (e.target.closest('#ap-unpick')) { st.pickId = ''; draw(); suggest(); return; }
+        const w = e.target.closest('[data-who]');
+        if (w) { st.who.has(w.dataset.who) ? st.who.delete(w.dataset.who) : st.who.add(w.dataset.who); draw(); return; }
+        const sl = e.target.closest('[data-slot]'); if (sl) { st.slot = sl.dataset.slot; draw(); return; }
+        const sv = e.target.closest('[data-st]'); if (sv) { st.status = sv.dataset.st; draw(); return; }
+      });
+      $('ap-minus').addEventListener('click', () => { st.dose = Math.max(0.5, st.dose - (st.dose > 1 ? 1 : 0.5)); draw(); });
+      $('ap-plus').addEventListener('click', () => { st.dose = st.dose < 1 ? 1 : st.dose + 1; draw(); });
+      $('ap-save').addEventListener('click', async () => {
+        let pid = st.pickId;
+        const brand = $('ap-brand').value.trim();
+        if (!pid && !brand) { showToast('請輸入品名'); return; }
+        if (!pid) {
+          const { data, error } = await sb.from('products').insert({
+            brand, category: $('ap-cat').value.trim(), qty_per_bottle: Number($('ap-qty').value) || 1,
+            bottle_price: Number($('ap-price').value) || 0, lead_days: Number($('ap-lead').value) || 0,
+            ingredient: $('ap-ing').value.trim(), owner_rule: ''
+          }).select().single();
+          if (error) { showToast('新增失敗：' + error.message); return; }
+          pid = data.id;
+        }
+        const who = [...st.who];
+        if (who.length) {
+          const { error } = await sb.from('schedules').insert(who.map(mid => ({ member_id: mid, product_id: pid, time_slot: st.slot, dose: st.dose, days_per_week: 7, status: st.status })));
+          if (error) { showToast('排程失敗：' + error.message); return; }
+          const cnt = $('ap-count').value;
+          if (cnt !== '') {
+            const { error: e2 } = await sb.from('stock_counts').insert({ member_id: who[0], product_id: pid, counted_on: todayStr(), qty: Number(cnt), note: '新增品項時填的' });
+            if (e2) { showToast('盤點失敗：' + e2.message); return; }
+          }
+        }
         closeModal();
-        await write(sb.from('products').insert({ ...f, owner_rule: '' }), `已新增「${f.brand}」`);
+        await loadAll(); renderCurrent();
+        showToast(who.length ? `已加入 ${who.map(id => member(id)?.name).join('、')} 的排程` : '已新增品項');
       });
     }
     function openProductModal(pid) {
@@ -2659,7 +2772,8 @@
       const key = lsGet('gemini_key');
       openModal('設定', `
         <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2">
-          <span>登入帳號：<strong class="text-slate-900">${esc(me.email)}</strong></span>
+          <span>登入帳號：<strong class="text-slate-900">${esc(me.email)}</strong><br><span class="text-[11px] text-slate-400">${APP_VERSION}</span>
+            <button type="button" id="btn-update2" class="ml-1 text-[11px] text-teal-700 underline">更新到最新版</button></span>
           <button id="btn-logout" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100">登出</button>
         </div>
         <form id="ai-form" class="space-y-2 pt-2 border-t border-slate-100">
@@ -2676,6 +2790,7 @@
           <div class="text-xs font-bold text-slate-700">匯出</div>
           <button id="btn-export-csv" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i>匯出全部購買紀錄（CSV，含代購）</button>
         </div>`);
+      $('btn-update2').addEventListener('click', forceUpdate);
       $('btn-logout').addEventListener('click', async () => { closeModal(); await sb.auth.signOut(); });
       $('ai-form').addEventListener('submit', e => {
         e.preventDefault();
@@ -2852,7 +2967,27 @@
       $('stats-year').addEventListener('change', e => { ui.statsYear = e.target.value; renderCurrent(); });
 
       init();
+      checkUpdate();
+      $('btn-update').addEventListener('click', forceUpdate);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
     });
+    function forceUpdate() {
+      showToast('更新中…');
+      location.replace(location.pathname + '?v=' + Date.now());
+    }
+    // 有新版就自動重新載入
+    async function checkUpdate() {
+      try {
+        const res = await fetch(location.pathname + '?_=' + Date.now(), { cache: 'no-store' });
+        const html = await res.text();
+        const m = html.match(/const APP_VERSION = '([^']+)'/);
+        if (m && m[1] !== APP_VERSION) {
+          if (sessionStorage.getItem('reloadedFor') === m[1]) return;
+          sessionStorage.setItem('reloadedFor', m[1]);
+          location.reload();
+        }
+      } catch (e) {}
+    }
   </script>
 </body>
 </html>
