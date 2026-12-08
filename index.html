@@ -405,6 +405,9 @@
     .slot-am { background: #FAEEDA; color: #633806; } .slot-pre { background: #E6F1FB; color: #0C447C; } .slot-lunch { background: #EAF3DE; color: #27500A; }
     .slot-din { background: #FBEAF0; color: #72243E; } .slot-bed { background: #EEEDFE; color: #3C3489; }
     .text-\[15px\] { font-size: 15px; line-height: 1.4; } .pt-2\.5 { padding-top: 0.625rem; } .pb-1 { padding-bottom: 0.25rem; }
+input, select, textarea { min-width: 0; max-width: 100%; }
+input[type=date] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-height: 2.4rem; line-height: 1.2; }
+input[type=date]::-webkit-date-and-time-value { text-align: left; }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -515,10 +518,10 @@
 
             <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-700">貼上瓶身文字（不連網解析）</span>
-                <button id="btn-reparse-ocr" type="button" class="text-[11px] text-teal-600 font-semibold hover:underline">擷取顆數與成分</button>
+                <span class="text-xs font-semibold text-slate-700">從瓶身文字自動填表</span>
+                <button id="btn-reparse-ocr" type="button" class="text-[11px] text-teal-600 font-semibold hover:underline">開始填入</button>
               </div>
-              <p class="text-[11px] text-slate-500">沒設定 AI 辨識時，可在手機相簿長按照片複製文字，貼到下面：</p>
+              <p class="text-[11px] text-slate-500 leading-relaxed">會抓出「每瓶幾顆」和「每顆含量」（例如 Vitamin D3 25 mcg），自動填到右邊表單。<br>做法：iPhone 相簿打開瓶身照片 → 長按文字 → 拷貝 → 貼到下面 → 按「開始填入」。</p>
               <textarea id="ocr-raw-text" rows="2" placeholder="貼上瓶身英文或中文標籤文字…" class="w-full text-xs bg-white border border-slate-200 rounded-lg p-2 text-slate-700"></textarea>
             </div>
           </div>
@@ -704,7 +707,7 @@
           </div>
           <select id="stats-year" class="text-sm bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5"></select>
         </div>
-        <div id="stats-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+        <div id="stats-kpis" class="grid grid-cols-3 gap-2"></div>
       </div>
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
         <div class="text-sm font-bold text-slate-900">每月花費</div>
@@ -754,7 +757,7 @@
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.1';
+    const APP_VERSION = 'v2.2';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -884,17 +887,16 @@
     }
     function groupBadge(key) { return avatarClass(groupLabelOf(key)); }
     function selfMember() {
-      const full = String(me?.user_metadata?.full_name || me?.user_metadata?.name || '');
+      const EMAIL_SELF = { 'user1@example.com': '宇', 'user2@example.com': '昱' };
       const ws = db.members.filter(canWrite);
-      return ws.find(m => full.includes(m.name)) || ws.find(m => m.owner_user === me?.id) || db.members[0] || null;
+      const want = EMAIL_SELF[String(me?.email || '').toLowerCase()];
+      if (want) { const hit = ws.find(m => m.name === want) || db.members.find(m => m.name === want); if (hit) return hit; }
+      const full = String(me?.user_metadata?.full_name || me?.user_metadata?.name || '');
+      return ws.find(m => full && full.includes(m.name)) || null;
     }
     const GROUP_ORDER = ['宇', '爸媽', '昱'];
     function orderedGroups() {
-      const self = selfMember();
-      const selfKey = self ? groupKeyOf(self) : null;
       return getGroups().slice().sort((a, b) => {
-        if (a.key === selfKey) return -1;
-        if (b.key === selfKey) return 1;
         const ia = GROUP_ORDER.indexOf(a.label), ib = GROUP_ORDER.indexOf(b.label);
         return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
       });
@@ -1251,7 +1253,7 @@
     function renderHeader() {
       const self = selfMember();
       const h = new Date().getHours();
-      const hello = h < 11 ? '早安' : (h < 18 ? '午安' : '晚安');
+      const hello = h < 5 ? '夜深了' : (h < 11 ? '早安' : (h < 18 ? '午安' : '晚安'));
       $('hdr-avatar').className = 'av av-lg ' + avatarClass(self ? self.name : '');
       $('hdr-avatar').textContent = self ? avatarText(self.name) : '';
       $('hdr-hello').textContent = self ? `${hello}，${self.name}` : hello;
@@ -1668,8 +1670,9 @@
 
     function populateScanDropdowns(presetMemberId, presetProductId) {
       const mSel = $('form-member');
-      const prev = presetMemberId || mSel.value;
-      const ms = writableMembers();
+      const prev = presetMemberId || mSel.value || selfMember()?.id;
+      const MO = ['宇', '爸', '媽', '昱'];
+      const ms = writableMembers().slice().sort((a, b) => (MO.indexOf(a.name) + 1 || 99) - (MO.indexOf(b.name) + 1 || 99));
       mSel.innerHTML = ms.map(m => {
         const grp = m.stock_group && m.stock_group !== m.name ? `（${m.stock_group}）` : '';
         return `<option value="${m.id}">${esc(m.name)}${esc(grp)}</option>`;
@@ -1830,7 +1833,7 @@
         $('photo-preview').src = currentPhotoDataUrl;
       } catch (e) { showToast('無法讀取照片，請換一張'); return; }
       const key = lsGet('gemini_key');
-      if (!key) { setAiStatus('還沒設定 AI 辨識金鑰（右上角「設定」）。可以先手動填，或貼上瓶身文字。', 'info'); return; }
+      if (!key) { setAiStatus('照片已放上。AI 自動辨識需要 Gemini 金鑰（設定頁可填，免費申請）；沒有金鑰的話，用下面「從瓶身文字自動填表」或直接手填。', 'info'); return; }
       setAiStatus('AI 辨識中…', 'info');
       try {
         const r = await aiRecognize(currentPhotoDataUrl, key);
@@ -1885,7 +1888,11 @@
       const match = matchProduct(clean, qm ? Number(qm[1]) : null);
       if (match) { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
       updateFormPreview();
-      showToast('已擷取顆數與成分');
+      const got = [];
+      if (qm) got.push(`每瓶 ${qm[1]} 顆`);
+      if (uniq.length) got.push(`${uniq.length} 項成分含量`);
+      if (match) got.push(`對到既有品項「${match.name}」`);
+      showToast(got.length ? '已填入：' + got.join('、') : '沒認出顆數或含量，請手動填');
     }
 
     // ==========================================
@@ -2252,8 +2259,7 @@
     function renderSchedule() {
       if (!db.members.some(m => m.id === ui.activeMember)) ui.activeMember = (selfMember() || db.members[0])?.id || null;
       const mOrder = ['宇', '爸', '媽', '昱'];
-      const selfId = selfMember()?.id;
-      const tabMembers = db.members.slice().sort((a, b) => (a.id === selfId ? -1 : b.id === selfId ? 1 : 0) || ((mOrder.indexOf(a.name) + 1 || 99) - (mOrder.indexOf(b.name) + 1 || 99)));
+      const tabMembers = db.members.slice().sort((a, b) => (mOrder.indexOf(a.name) + 1 || 99) - (mOrder.indexOf(b.name) + 1 || 99));
       $('member-tabs').innerHTML = tabMembers.map(m => `
         <button data-member="${m.id}" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition shrink-0 ${m.id === ui.activeMember ? 'bg-teal-600 text-white border-teal-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
           ${esc(m.name)} <span class="opacity-80 ml-1">$${num1(memberDailyCost(m))}/日</span>
@@ -2718,12 +2724,12 @@
       $('stats-kpis').innerHTML = [
         ['家人購買', sum(F), `${F.length} 筆`],
         ['代購', sum(P), `${P.length} 筆`],
-        ['本月合計', monthSum(fam) + monthSum(prx), `家人 ${money(monthSum(fam))} · 代購 ${money(monthSum(prx))}`]
+        ['本月', monthSum(fam) + monthSum(prx), '家人＋代購']
       ].map(([t, v, s]) => `
-        <div class="bg-slate-50 rounded-xl p-3 border border-slate-100">
-          <div class="text-xs text-slate-500">${t}</div>
-          <div class="text-xl font-bold text-slate-900 mt-0.5">${money(v)}</div>
-          <div class="text-[11px] text-slate-400 mt-0.5">${s}</div>
+        <div class="bg-slate-50 rounded-xl px-2 py-2 border border-slate-100 text-center min-w-0">
+          <div class="text-[11px] text-slate-500">${t}</div>
+          <div class="text-base font-bold text-slate-900 leading-tight truncate">${money(v)}</div>
+          <div class="text-[10px] text-slate-400 truncate">${s}</div>
         </div>`).join('');
 
       const months = {};
@@ -2917,7 +2923,7 @@
 
       // 拍照
       $('camera-input').addEventListener('change', e => { if (e.target.files[0]) handlePhotoSelected(e.target.files[0]); });
-      $('btn-reparse-ocr').addEventListener('click', () => applyPastedText($('ocr-raw-text').value));
+      $('btn-reparse-ocr').addEventListener('click', () => { const t = $('ocr-raw-text').value.trim(); if (!t) { showToast('請先貼上瓶身文字'); return; } applyPastedText(t); });
       $('btn-clear-scan').addEventListener('click', clearScan);
       $('form-member').addEventListener('change', () => { fillProductSelect(); updateFormPreview(); });
       $('form-existing-select').addEventListener('change', e => onSelectExistingProduct(e.target.value));
