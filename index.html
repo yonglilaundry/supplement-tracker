@@ -1209,8 +1209,36 @@
         el.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">這個分類目前沒有品項</div>`;
         return;
       }
-      el.className = isList ? 'bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden divide-y' : 'grid grid-cols-1 md:grid-cols-2 gap-3';
-      el.innerHTML = list.map(x => isList ? reminderRow(x) : reminderCard(x)).join('');
+      // 依對象分群：家人各組在前，代購各群組在後
+      const order2 = [...getGroups().map(g => g.key), ...db.pgroups.map(g => 'proxy:' + g.id)];
+      const keyOf = x => x.kind === 'proxy' ? 'proxy:' + (x.group ? x.group.id : '') : x.groupKey;
+      const titleOf = x => x.kind === 'proxy' ? `代購・${x.group ? x.group.name : ''}` : x.ownerLabel;
+      const sections = [];
+      list.forEach(x => {
+        const k = keyOf(x);
+        let g = sections.find(y => y.k === k);
+        if (!g) { g = { k, title: titleOf(x), badge: badgeCls(x), items: [] }; sections.push(g); }
+        g.items.push(x);
+      });
+      sections.sort((a, b) => order2.indexOf(a.k) - order2.indexOf(b.k));
+      el.className = 'space-y-4';
+      el.innerHTML = sections.map(g => {
+        const u = g.items.filter(x => x.status === 'urgent').length, so = g.items.filter(x => x.status === 'soon').length;
+        const head = `
+          <div class="flex items-center justify-between gap-2 px-1 mb-1.5">
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-bold px-2.5 py-0.5 rounded-lg ${g.badge}">${esc(g.title)}</span>
+              <span class="text-xs text-slate-500">${g.items.length} 項</span>
+            </div>
+            <div class="flex items-center gap-1.5 text-[11px] font-semibold">
+              ${u ? `<span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700">急需 ${u}</span>` : ''}
+              ${so ? `<span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">即將 ${so}</span>` : ''}
+            </div>
+          </div>`;
+        return `<section>${head}${isList
+          ? `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden divide-y">${g.items.map(x => reminderRow(x, false)).join('')}</div>`
+          : `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${g.items.map(x => reminderCard(x, false)).join('')}</div>`}</section>`;
+      }).join('');
     }
 
     function rateText(x) {
@@ -1246,14 +1274,14 @@
         <button data-action="ics" data-id="${id}" title="加入行事曆" class="${cls} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>${label('提醒')}</button>
         <button data-action="adjust" data-id="${id}" title="${x.kind === 'proxy' ? '編輯' : '盤點 / 調整'}" class="${cls} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>${label(x.kind === 'proxy' ? '編輯' : '盤點')}</button>`;
     }
-    function reminderRow(x) {
+    function reminderRow(x, showOwner) {
       const b = BADGES[x.status];
       const price = x.kind === 'family' && x.unitPrice > 0 ? `<span>$${x.unitPrice.toFixed(1)}/顆</span>` : '';
       return `
         <div class="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50 transition">
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${badgeCls(x)}">${esc(x.ownerLabel)}</span>
+              ${showOwner === false ? '' : `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${badgeCls(x)}">${esc(x.ownerLabel)}</span>`}
               <span class="text-sm font-bold text-slate-900 truncate">${esc(x.name)}</span>
               ${x.kind === 'family' && x.category ? `<span class="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">${esc(x.category)}</span>` : ''}
             </div>
@@ -1270,7 +1298,7 @@
           </div>
         </div>`;
     }
-    function reminderCard(x) {
+    function reminderCard(x, showOwner) {
       const b = BADGES[x.status];
       const full = x.kind === 'proxy' ? (x.lastCount || 0) : (pillsOf(x.product) || 0);
       const pct = full > 0 && x.remain !== null ? Math.min(100, Math.max(0, Math.round(x.remain / full * 100))) : 0;
@@ -1281,7 +1309,7 @@
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-md ${badgeCls(x)}">${esc(x.ownerLabel)}</span>
+                  ${showOwner === false ? '' : `<span class="text-[11px] font-bold px-2 py-0.5 rounded-md ${badgeCls(x)}">${esc(x.ownerLabel)}</span>`}
                   ${x.kind === 'family' && x.category ? `<span class="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">${esc(x.category)}</span>` : ''}
                   <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md border ${b.cls}">${b.text}</span>
                 </div>
