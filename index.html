@@ -692,7 +692,7 @@
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
-          <div class="text-sm font-bold text-slate-900">家人（依購買對象）</div>
+          <div class="text-sm font-bold text-slate-900">家人（依庫存歸屬，爸媽合併）</div>
           <div id="stats-members"></div>
         </div>
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
@@ -2210,7 +2210,7 @@
     // 13. 統計
     // ==========================================
     function renderStats() {
-      const fam = db.purchases.map(r => ({ date: purchaseDate(r), amount: purchaseTotal(r), who: member(r.member_id)?.name || '?' }));
+      const fam = db.purchases.map(r => { const m = member(r.member_id); return { date: purchaseDate(r), amount: purchaseTotal(r), who: m ? (m.stock_group || m.name) : '?' }; });
       const prx = db.ppurchases.map(r => {
         const it = db.pitems.find(i => i.id === r.item_id);
         const g = it && db.pgroups.find(x => x.id === it.group_id);
