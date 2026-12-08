@@ -1,380 +1,2459 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>保健食品管家</title>
-<link rel="icon" href="icons/icon-192.png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<style>
-  :root {
-    --bg:#f4f7f6; --card:#ffffff; --ink:#1e293b; --muted:#64748b; --line:#e2e8f0;
-    --brand:#0f766e; --brand-soft:#ccfbf1; --warn:#fff7d6; --danger:#be123c; --radius:14px;
-  }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family: system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; color:var(--ink); background:var(--bg); line-height:1.5; }
-  header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 20px; background:linear-gradient(135deg,#0f766e,#14b8a6); color:#fff; position:sticky; top:0; z-index:5; box-shadow:0 2px 8px rgba(15,118,110,.25); }
-  h1 { font-size:19px; margin:0; letter-spacing:.5px; }
-  header .hint { color:#ccfbf1; }
-  main { max-width:1040px; margin:0 auto; padding:20px 16px 60px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:20px; box-shadow:0 1px 3px rgba(15,23,42,.05); margin-top:14px; }
-  button { font:inherit; padding:9px 16px; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:999px; cursor:pointer; transition:all .15s; }
-  button:hover { border-color:var(--brand); color:var(--brand); }
-  button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
-  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
-  button.primary:hover { background:#115e59; }
-  button.danger { color:var(--danger); border-color:#fecdd3; }
-  button.danger:hover { background:#fff1f2; }
-  input, select { font:inherit; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); }
-  input:focus, select:focus { outline:2px solid var(--brand-soft); border-color:var(--brand); }
-  form { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:8px 0 18px; padding:14px; background:#f8fafc; border-radius:12px; }
-  form label.hint { display:flex; flex-direction:column; gap:4px; }
-  table { width:100%; border-collapse:separate; border-spacing:0; margin-top:6px; font-size:14px; }
-  th { text-align:left; padding:10px 12px; background:#f1f5f9; color:var(--muted); font-weight:600; font-size:13px; }
-  td { text-align:left; padding:10px 12px; border-top:1px solid var(--line); vertical-align:middle; }
-  tr:hover td { background:#fafcfb; }
-  tr.warn td { background:var(--warn); }
-  th:first-child { border-top-left-radius:10px; } th:last-child { border-top-right-radius:10px; }
-  .tabs { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:0 0 6px; }
-  .tabs strong { font-size:17px; margin-right:6px; }
-  .tabs .spacer { flex:1; }
-  .members { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:6px; }
-  .members button { padding:10px 18px; font-weight:600; }
-  .members button.add { border-style:dashed; color:var(--brand); }
-  .hint { color:var(--muted); font-size:13px; }
-  h3 { font-size:17px; margin:0 0 6px; }
-  h4 { font-size:15px; margin:18px 0 6px; color:var(--brand); }
-  #login { text-align:center; padding:48px 20px; }
-  #login p { color:var(--muted); margin-bottom:22px; }
-  #login button { padding:12px 26px; font-size:15px; }
-  .empty { text-align:center; padding:40px 16px; color:var(--muted); }
-  @media (max-width:640px) {
-    main { padding:14px 10px 50px; }
-    th, td { font-size:13px; padding:8px; }
-    form { padding:10px; }
-    h1 { font-size:17px; }
-  }
-</style>
-</head>
-<body>
-<header>
-  <h1>保健食品管家</h1>
-  <div id="userbar"></div>
-</header>
-
-<main>
-  <section id="login" class="card" hidden>
-    <p>請使用 Google 帳號登入。每個人只看得到自己和被授權的資料。</p>
-    <button class="primary" onclick="login()">使用 Google 登入</button>
-  </section>
-
-  <section id="app" hidden>
-    <div class="members" id="members"></div>
-    <div id="memberPanel"></div>
-  </section>
-</main>
-
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
-const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-
-const TIME_SLOTS = ["早上（空腹）", "午餐前30分", "午餐後", "晚餐後", "睡前"];
-const DAY_OPTIONS = [[7, "每天"], [3, "每週 3 天（一三五）"], [1, "每週 1 次"]];
-
-let me = null;
-let members = [];
-let products = [];
-let current = null;
-let schedules = [];
-let purchases = [];
-let tab = "remind";
-
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const todayStr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
-const daysBetween = (a, b) => Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000);
-const addDays = (s, n) => { const d = new Date(s + "T00:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
-const money = (n) => "NT$" + Math.round(Number(n) || 0).toLocaleString("zh-TW");
-const prodById = (id) => products.find((p) => p.id === id);
-const dailyUnitsOf = (list) => list.reduce((a, s) => a + Number(s.dose) * s.days_per_week / 7, 0);
-const isOwner = () => current && me && current.owner_user === me.id;
-
-// ---------- 登入 ----------
-async function init() {
-  const { data } = await sb.auth.getSession();
-  me = data.session?.user ?? null;
-  sb.auth.onAuthStateChange((_event, session) => {
-    me = session?.user ?? null;
-    me ? showApp() : showLogin();
-  });
-  me ? showApp() : showLogin();
-}
-function showLogin() {
-  $("#login").hidden = false;
-  $("#app").hidden = true;
-  $("#userbar").innerHTML = "";
-}
-async function login() {
-  await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
-}
-async function logout() {
-  await sb.auth.signOut();
-}
-async function showApp() {
-  $("#login").hidden = true;
-  $("#app").hidden = false;
-  $("#userbar").innerHTML = `<span class="hint">${esc(me.email)}</span> <button onclick="logout()">登出</button>`;
-  await loadProducts();
-  await loadMembers();
-}
-
-// ---------- 成員 ----------
-async function loadProducts() {
-  const { data, error } = await sb.from("products").select("*").order("id");
-  if (error) return alert("讀取品項失敗：" + error.message);
-  products = data;
-}
-async function loadMembers() {
-  const { data, error } = await sb.from("members").select("*").order("created_at");
-  if (error) return alert("讀取成員失敗：" + error.message);
-  members = data;
-  const keep = current && members.find((m) => m.id === current.id);
-  current = keep || members[0] || null;
-  renderMembers();
-  current ? await loadMemberData() : renderEmpty();
-}
-function renderMembers() {
-  $("#members").innerHTML = members.map((m) =>
-    `<button class="${current && current.id === m.id ? "on" : ""}" onclick="selectMember('${m.id}')">${esc(m.name)}${m.owner_user === me.id ? "" : "（共用）"}</button>`
-  ).join("") + `<button onclick="addMember()">＋ 新增成員</button>`;
-}
-async function selectMember(id) {
-  current = members.find((m) => m.id === id) || null;
-  renderMembers();
-  current ? await loadMemberData() : renderEmpty();
-}
-function renderEmpty() {
-  $("#memberPanel").innerHTML = `<div class="card empty"><h3>還沒有成員</h3><p>按上方「＋ 新增成員」建立第一位，或由管理者執行家人資料的種子檔。</p></div>`;
-}
-async function addMember() {
-  const name = prompt("成員名稱（例如：宇、昱、爸、媽）");
-  if (!name || !name.trim()) return;
-  const { error } = await sb.from("members").insert({ owner_user: me.id, name: name.trim() });
-  if (error) return alert("新增失敗：" + error.message);
-  await loadMembers();
-}
-async function deleteMember() {
-  if (!isOwner()) return alert("只有擁有者可以刪除這位成員。");
-  if (!confirm(`確定刪除「${current.name}」及其所有排程與購買紀錄？此動作無法復原。`)) return;
-  const { error } = await sb.from("members").delete().eq("id", current.id);
-  if (error) return alert("刪除失敗：" + error.message);
-  current = null;
-  await loadMembers();
-}
-
-// ---------- 成員資料 ----------
-async function loadMemberData() {
-  const [s, p] = await Promise.all([
-    sb.from("schedules").select("*").eq("member_id", current.id).order("created_at"),
-    sb.from("purchases").select("*").eq("member_id", current.id).order("created_at", { ascending: false }),
-  ]);
-  if (s.error || p.error) return alert("讀取資料失敗：" + (s.error || p.error).message);
-  schedules = s.data;
-  purchases = p.data;
-  renderMember();
-}
-function setTab(t) {
-  tab = t;
-  renderMember();
-}
-function renderMember() {
-  const tabs = [["remind", "補貨提醒"], ["sched", "服用排程"], ["buy", "購買紀錄"], ["compare", "比價"]];
-  $("#memberPanel").innerHTML = `
-    <div class="tabs">
-      <strong>${esc(current.name)}</strong>
-      ${tabs.map(([k, v]) => `<button class="${tab === k ? "on" : ""}" onclick="setTab('${k}')">${v}</button>`).join("")}
-      ${isOwner() ? `<button class="danger" onclick="deleteMember()">刪除成員</button>` : ""}
-    </div>
-    <div id="tabBody" class="card"></div>`;
-  ({ remind: renderRemind, sched: renderSched, buy: renderBuy, compare: renderCompare })[tab]();
-}
-
-// ---------- 服用排程 ----------
-function renderSched() {
-  const rows = schedules.map((s) => {
-    const p = prodById(s.product_id);
-    const dayLabel = s.days_per_week === 7 ? "每天" : `每週 ${s.days_per_week} 天`;
-    return `<tr>
-      <td>${esc(s.time_slot)}</td><td>${esc(p?.brand || s.product_id)}</td>
-      <td>${s.dose}</td><td>${dayLabel}</td><td>${esc(s.status)}</td>
-      <td><button class="danger" onclick="delSchedule('${s.id}')">刪除</button></td></tr>`;
-  }).join("");
-  $("#tabBody").innerHTML = `
-    <h4>新增排程</h4>
-    <form onsubmit="addSchedule(event)">
-      <select name="product" required>${products.map((p) => `<option value="${p.id}">${esc(p.brand)}</option>`).join("")}</select>
-      <select name="time" required>${TIME_SLOTS.map((t) => `<option>${t}</option>`).join("")}</select>
-      <input name="dose" type="number" step="0.5" min="0" value="1" required style="width:80px" title="每次顆數">
-      <select name="days">${DAY_OPTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
-      <button class="primary">新增</button>
-    </form>
-    <table>
-      <tr><th>時段</th><th>品項</th><th>每次顆數</th><th>頻率</th><th>狀態</th><th></th></tr>
-      ${rows || `<tr><td colspan="6" class="hint">還沒有排程</td></tr>`}
-    </table>`;
-}
-async function addSchedule(e) {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  const { error } = await sb.from("schedules").insert({
-    member_id: current.id,
-    product_id: f.get("product"),
-    time_slot: f.get("time"),
-    dose: Number(f.get("dose")),
-    days_per_week: Number(f.get("days")),
-    status: "服用中",
-  });
-  if (error) return alert("新增失敗：" + error.message);
-  await loadMemberData();
-}
-async function delSchedule(id) {
-  if (!confirm("刪除這筆排程？")) return;
-  const { error } = await sb.from("schedules").delete().eq("id", id);
-  if (error) return alert("刪除失敗：" + error.message);
-  await loadMemberData();
-}
-
-// ---------- 購買紀錄 ----------
-function renderBuy() {
-  const rows = purchases.map((r) => {
-    const p = prodById(r.product_id);
-    const arrivedCell = r.arrived_at
-      ? esc(r.arrived_at)
-      : `<button onclick="markArrived('${r.id}')">已到貨</button>`;
-    return `<tr>
-      <td>${esc(p?.brand || r.product_id)}</td><td>${money(r.paid_unit_price)}</td><td>${r.qty}</td>
-      <td>${esc(r.channel)}</td><td>${esc(r.ordered_at || "")}</td><td>${arrivedCell}</td>
-      <td><button class="danger" onclick="delPurchase('${r.id}')">刪除</button></td></tr>`;
-  }).join("");
-  $("#tabBody").innerHTML = `
-    <h4>新增購買</h4>
-    <form onsubmit="addPurchase(event)">
-      <select name="product" required>${products.map((p) => `<option value="${p.id}">${esc(p.brand)}</option>`).join("")}</select>
-      <input name="price" type="number" min="0" step="1" placeholder="實付瓶價 NT$" required style="width:140px">
-      <input name="qty" type="number" min="1" value="1" required style="width:80px" title="幾瓶">
-      <select name="channel"><option>iHerb</option><option>蝦皮</option><option>藥局</option><option>其他</option></select>
-      <label class="hint">下單日 <input name="ordered" type="date"></label>
-      <label class="hint">到貨日 <input name="arrived" type="date"></label>
-      <button class="primary">新增</button>
-    </form>
-    <table>
-      <tr><th>品項</th><th>實付瓶價</th><th>瓶數</th><th>通路</th><th>下單日</th><th>到貨</th><th></th></tr>
-      ${rows || `<tr><td colspan="7" class="hint">還沒有購買紀錄</td></tr>`}
-    </table>
-    <p class="hint">金額為實付瓶價（不含運費與關稅）。</p>`;
-}
-async function addPurchase(e) {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  const { error } = await sb.from("purchases").insert({
-    member_id: current.id,
-    product_id: f.get("product"),
-    paid_unit_price: Number(f.get("price")),
-    qty: Number(f.get("qty")),
-    channel: f.get("channel"),
-    ordered_at: f.get("ordered") || null,
-    arrived_at: f.get("arrived") || null,
-  });
-  if (error) return alert("新增失敗：" + error.message);
-  await loadMemberData();
-}
-async function markArrived(id) {
-  const d = prompt("到貨日期（YYYY-MM-DD）", todayStr());
-  if (!d) return;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return alert("日期格式請用 YYYY-MM-DD，例如 2026-12-08");
-  const { error } = await sb.from("purchases").update({ arrived_at: d }).eq("id", id);
-  if (error) return alert("更新失敗：" + error.message);
-  await loadMemberData();
-}
-async function delPurchase(id) {
-  if (!confirm("刪除這筆購買紀錄？")) return;
-  const { error } = await sb.from("purchases").delete().eq("id", id);
-  if (error) return alert("刪除失敗：" + error.message);
-  await loadMemberData();
-}
-
-// ---------- 補貨提醒（估算） ----------
-function calcRemind() {
-  const today = todayStr();
-  const activeByProduct = new Map();
-  for (const s of schedules) {
-    if (s.status !== "服用中") continue;
-    activeByProduct.set(s.product_id, [...(activeByProduct.get(s.product_id) || []), s]);
-  }
-  const out = [];
-  for (const [pid, list] of activeByProduct) {
-    const p = prodById(pid);
-    if (!p) continue;
-    const arrived = purchases.filter((r) => r.product_id === pid && r.arrived_at);
-    if (!arrived.length) {
-      out.push({ p, note: "尚無到貨紀錄，請先在購買紀錄按「已到貨」" });
-      continue;
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>保健食品管家</title>
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { line-height: 1.5; -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: 6rem;
     }
-    const dailyUnits = dailyUnitsOf(list);
-    if (dailyUnits <= 0) continue;
-    const totalUnits = arrived.reduce((a, r) => a + r.qty * p.qty_per_bottle, 0);
-    const first = arrived.map((r) => r.arrived_at).sort()[0];
-    const used = dailyUnits * Math.max(0, daysBetween(first, today));
-    const remainUnits = totalUnits - used;
-    const daysLeft = remainUnits / dailyUnits;
-    const runOut = addDays(today, Math.floor(daysLeft));
-    const remindOn = addDays(runOut, -p.lead_days);
-    out.push({ p, remainUnits, daysLeft, runOut, remindOn });
-  }
-  return out.sort((a, b) => (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9));
-}
-function renderRemind() {
-  const rows = calcRemind();
-  const today = todayStr();
-  const body = rows.length
-    ? `<table>
-        <tr><th>品項</th><th>預估剩餘（天）</th><th>預估用完</th><th>建議提醒日</th></tr>
-        ${rows.map((r) => r.note
-          ? `<tr><td>${esc(r.p.brand)}</td><td colspan="3" class="hint">${esc(r.note)}</td></tr>`
-          : `<tr class="${r.remindOn <= today ? "warn" : ""}">
-               <td>${esc(r.p.brand)}</td><td>${Math.floor(r.daysLeft)}</td><td>${r.runOut}</td><td>${r.remindOn}</td></tr>`
-        ).join("")}
-       </table>`
-    : `<p class="hint">目前沒有服用中的品項。</p>`;
-  $("#tabBody").innerHTML = body + `<p class="hint">這是估算值，以到貨日起算、依排程扣除用量。推播提醒尚未接上，目前黃底列代表已到提醒日。</p>`;
-}
+    @media (min-width: 768px) { body { padding-bottom: 2.5rem; } }
+    h1, h2, h3, p { margin: 0; }
+    button, input, select, textarea { font-family: inherit; font-size: 100%; }
+    button { cursor: pointer; background: none; border: 0; padding: 0; color: inherit; }
+    img { display: block; max-width: 100%; }
 
-// ---------- 比價 ----------
-function renderCompare() {
-  const byProduct = {};
-  for (const r of purchases) (byProduct[r.product_id] ||= []).push(r);
-  const blocks = Object.entries(byProduct).map(([pid, rs]) => {
-    const p = prodById(pid);
-    if (!p) return "";
-    const daily = dailyUnitsOf(schedules.filter((s) => s.product_id === pid && s.status === "服用中"));
-    const rows = rs
-      .map((r) => ({ r, perPill: r.paid_unit_price / p.qty_per_bottle }))
-      .sort((a, b) => a.perPill - b.perPill);
-    return `<h4>${esc(p.brand)}</h4>
-      <table>
-        <tr><th>實付瓶價</th><th>每顆價格</th><th>每月成本（此成員）</th><th>通路</th><th>到貨</th></tr>
-        ${rows.map(({ r, perPill }) => `<tr>
-          <td>${money(r.paid_unit_price)}</td><td>NT$${perPill.toFixed(2)}</td>
-          <td>${daily ? money(perPill * daily * 30) : "—"}</td>
-          <td>${esc(r.channel)}</td><td>${esc(r.arrived_at || "未到貨")}</td></tr>`).join("")}
-      </table>`;
-  });
-  $("#tabBody").innerHTML = blocks.join("") || `<p class="hint">還沒有購買紀錄。</p>`;
-}
+    /* Layout & Spacing */
+    .hidden { display: none !important; }
+    .block { display: block; }
+    .flex { display: flex; }
+    .inline-flex { display: inline-flex; }
+    .grid { display: grid; }
+    .flex-col { flex-direction: column; }
+    .flex-wrap { flex-wrap: wrap; }
+    .flex-1 { flex: 1 1 0%; }
+    .shrink-0 { flex-shrink: 0; }
+    .items-start { align-items: flex-start; }
+    .items-center { align-items: center; }
+    .justify-center { justify-content: center; }
+    .justify-between { justify-content: space-between; }
+    .justify-around { justify-content: space-around; }
+    .justify-end { justify-content: flex-end; }
+    .min-h-screen { min-height: 100vh; }
+    .min-w-0 { min-width: 0; }
+    .w-full { width: 100%; }
+    .max-w-5xl { max-width: 64rem; }
+    .max-w-lg { max-width: 32rem; }
+    .max-w-xs { max-width: 20rem; }
+    .mx-auto { margin-left: auto; margin-right: auto; }
+    .h-14 { height: 3.5rem; }
+    .h-full { height: 100%; }
+    .h-1\.5 { height: 0.375rem; }
+    .h-2 { height: 0.5rem; }
+    .h-9 { height: 2.25rem; }
+    .h-10 { height: 2.5rem; }
+    .h-11 { height: 2.75rem; }
+    .h-12 { height: 3rem; }
+    .w-2\.5 { width: 0.625rem; }
+    .h-2\.5 { height: 0.625rem; }
+    .w-3 { width: 0.75rem; }
+    .h-3 { height: 0.75rem; }
+    .w-3\.5 { width: 0.875rem; }
+    .h-3\.5 { height: 0.875rem; }
+    .w-4 { width: 1rem; }
+    .h-4 { height: 1rem; }
+    .w-5 { width: 1.25rem; }
+    .h-5 { height: 1.25rem; }
+    .w-6 { width: 1.5rem; }
+    .h-6 { height: 1.5rem; }
+    .w-9 { width: 2.25rem; }
+    .w-10 { width: 2.5rem; }
+    .w-11 { width: 2.75rem; }
+    .w-12 { width: 3rem; }
+    .max-h-56 { max-height: 14rem; }
+    .max-h-\[85vh\] { max-height: 85vh; }
 
-init();
-</script>
+    .grid-cols-1 { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+    .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (min-width: 640px) {
+      .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .sm\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .sm\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .sm\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+      .sm\:col-span-4 { grid-column: span 4 / span 4; }
+      .sm\:col-span-8 { grid-column: span 8 / span 8; }
+      .sm\:flex-row { flex-direction: row; }
+      .sm\:items-center { align-items: center; }
+      .sm\:w-48 { width: 12rem; }
+      .sm\:p-5 { padding: 1.25rem; }
+      .sm\:inline { display: inline; }
+    }
+    @media (min-width: 768px) {
+      .md\:flex { display: flex !important; }
+      .md\:hidden { display: none; }
+      .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .md\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+      .md\:col-span-5 { grid-column: span 5 / span 5; }
+      .md\:col-span-7 { grid-column: span 7 / span 7; }
+    }
+    @media (min-width: 1024px) {
+      .lg\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .col-span-full { grid-column: 1 / -1; }
+
+    .gap-0\.5 { gap: 0.125rem; }
+    .gap-1 { gap: 0.25rem; }
+    .gap-1\.5 { gap: 0.375rem; }
+    .gap-2 { gap: 0.5rem; }
+    .gap-2\.5 { gap: 0.625rem; }
+    .gap-3 { gap: 0.75rem; }
+    .gap-4 { gap: 1rem; }
+    .space-y-1 > * + * { margin-top: 0.25rem; }
+    .space-y-1\.5 > * + * { margin-top: 0.375rem; }
+    .space-y-2 > * + * { margin-top: 0.5rem; }
+    .space-y-2\.5 > * + * { margin-top: 0.625rem; }
+    .space-y-3 > * + * { margin-top: 0.75rem; }
+    .space-y-3\.5 > * + * { margin-top: 0.875rem; }
+    .space-y-4 > * + * { margin-top: 1rem; }
+    .space-y-5 > * + * { margin-top: 1.25rem; }
+
+    .p-1 { padding: 0.25rem; }
+    .p-1\.5 { padding: 0.375rem; }
+    .p-2 { padding: 0.5rem; }
+    .p-2\.5 { padding: 0.625rem; }
+    .p-3 { padding: 0.75rem; }
+    .p-3\.5 { padding: 0.875rem; }
+    .p-4 { padding: 1rem; }
+    .p-5 { padding: 1.25rem; }
+    .p-6 { padding: 1.5rem; }
+    .p-8 { padding: 2rem; }
+    .px-1\.5 { padding-left: 0.375rem; padding-right: 0.375rem; }
+    .px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+    .px-2\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
+    .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+    .px-3\.5 { padding-left: 0.875rem; padding-right: 0.875rem; }
+    .px-4 { padding-left: 1rem; padding-right: 1rem; }
+    .py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+    .py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+    .py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+    .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+    .py-2\.5 { padding-top: 0.625rem; padding-bottom: 0.625rem; }
+    .py-3 { padding-top: 0.75rem; padding-bottom: 0.75rem; }
+    .py-6 { padding-top: 1.5rem; padding-bottom: 1.5rem; }
+    .pt-1 { padding-top: 0.25rem; }
+    .pt-2 { padding-top: 0.5rem; }
+    .pt-3 { padding-top: 0.75rem; }
+    .pt-4 { padding-top: 1rem; }
+    .pb-0\.5 { padding-bottom: 0.125rem; }
+    .pb-1 { padding-bottom: 0.25rem; }
+    .pb-3 { padding-bottom: 0.75rem; }
+    .mt-0\.5 { margin-top: 0.125rem; }
+    .mt-1 { margin-top: 0.25rem; }
+    .mb-1 { margin-bottom: 0.25rem; }
+    .mb-2 { margin-bottom: 0.5rem; }
+    .ml-1 { margin-left: 0.25rem; }
+
+    /* Positioning */
+    .sticky { position: sticky; }
+    .fixed { position: fixed; }
+    .relative { position: relative; }
+    .top-0 { top: 0; }
+    .top-16 { top: 4rem; }
+    .right-4 { right: 1rem; }
+    .bottom-0 { bottom: 0; }
+    .inset-0 { inset: 0; }
+    .inset-x-0 { left: 0; right: 0; }
+    .z-30 { z-index: 30; }
+    .z-50 { z-index: 50; }
+
+    /* Typography */
+    .text-\[10px\] { font-size: 10px; line-height: 1.3; }
+    .text-\[11px\] { font-size: 11px; line-height: 1.35; }
+    .text-xs { font-size: 0.75rem; line-height: 1.4; }
+    .text-sm { font-size: 0.875rem; line-height: 1.45; }
+    .text-base { font-size: 1rem; line-height: 1.5; }
+    .text-lg { font-size: 1.125rem; line-height: 1.4; }
+    .text-2xl { font-size: 1.5rem; line-height: 1.25; }
+    .font-medium { font-weight: 500; }
+    .font-semibold { font-weight: 600; }
+    .font-bold { font-weight: 700; }
+    .text-center { text-align: center; }
+    .text-right { text-align: right; }
+    .leading-snug { line-height: 1.375; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+    /* Colors & Surfaces */
+    .bg-white { background-color: #ffffff; }
+    .bg-white\/90 { background-color: rgba(255,255,255,0.92); }
+    .bg-white\/95 { background-color: rgba(255,255,255,0.96); }
+    .bg-slate-50 { background-color: #f8fafc; }
+    .bg-slate-50\/70 { background-color: rgba(248,250,252,0.7); }
+    .bg-slate-100 { background-color: #f1f5f9; }
+    .bg-slate-200 { background-color: #e2e8f0; }
+    .bg-slate-400 { background-color: #94a3b8; }
+    .bg-slate-900 { background-color: #0f172a; }
+    .bg-slate-900\/50 { background-color: rgba(15,23,42,0.5); }
+    .bg-teal-50 { background-color: #f0fdfa; }
+    .bg-teal-50\/50 { background-color: rgba(240,253,250,0.5); }
+    .bg-teal-50\/60 { background-color: rgba(240,253,250,0.6); }
+    .bg-teal-100 { background-color: #ccfbf1; }
+    .bg-teal-500 { background-color: #14b8a6; }
+    .bg-teal-600 { background-color: #0d9488; }
+    .bg-rose-50 { background-color: #fff1f2; }
+    .bg-rose-100 { background-color: #ffe4e6; }
+    .bg-rose-500 { background-color: #f43f5e; }
+    .bg-amber-50 { background-color: #fffbeb; }
+    .bg-amber-100 { background-color: #fef3c7; }
+    .bg-amber-500 { background-color: #f59e0b; }
+    .bg-emerald-100 { background-color: #d1fae5; }
+    .bg-sky-50 { background-color: #f0f9ff; }
+    .bg-sky-100 { background-color: #e0f2fe; }
+    .bg-violet-100 { background-color: #ede9fe; }
+    .bg-indigo-50 { background-color: #eef2ff; }
+    .bg-indigo-100 { background-color: #e0e7ff; }
+
+    .hover\:bg-teal-50:hover { background-color: #f0fdfa; }
+    .hover\:bg-teal-100:hover { background-color: #ccfbf1; }
+    .hover\:bg-teal-700:hover { background-color: #0f766e; }
+    .hover\:bg-slate-100:hover { background-color: #f1f5f9; }
+    .hover\:bg-slate-200:hover { background-color: #e2e8f0; }
+    .hover\:bg-rose-50:hover { background-color: #fff1f2; }
+    .hover\:bg-rose-100:hover { background-color: #ffe4e6; }
+
+    .text-white { color: #ffffff; }
+    .text-slate-400 { color: #94a3b8; }
+    .text-slate-500 { color: #64748b; }
+    .text-slate-600 { color: #475569; }
+    .text-slate-700 { color: #334155; }
+    .text-slate-800 { color: #1e293b; }
+    .text-slate-900 { color: #0f172a; }
+    .text-teal-600 { color: #0d9488; }
+    .text-teal-700 { color: #0f766e; }
+    .text-teal-700\/80 { color: rgba(15,118,110,0.8); }
+    .text-teal-800 { color: #115e59; }
+    .text-teal-900 { color: #134e4a; }
+    .text-rose-500 { color: #f43f5e; }
+    .text-rose-600 { color: #e11d48; }
+    .text-rose-700 { color: #be123c; }
+    .text-amber-600 { color: #d97706; }
+    .text-amber-800 { color: #92400e; }
+    .text-amber-900 { color: #78350f; }
+    .text-emerald-600 { color: #059669; }
+    .text-emerald-700 { color: #047857; }
+    .text-sky-600 { color: #0284c7; }
+    .text-sky-800 { color: #075985; }
+    .text-violet-800 { color: #5b21b6; }
+    .text-indigo-800 { color: #3730a3; }
+    .text-indigo-900 { color: #312e81; }
+    .opacity-50 { opacity: 0.5; }
+    .opacity-80 { opacity: 0.8; }
+    .opacity-85 { opacity: 0.85; }
+
+    /* Borders & Radius */
+    .border { border: 1px solid #e2e8f0; }
+    .border-2 { border-width: 2px; border-style: solid; }
+    .border-dashed { border-style: dashed; }
+    .border-b { border-bottom: 1px solid #e2e8f0; }
+    .border-t { border-top: 1px solid #e2e8f0; }
+    .border-slate-100 { border-color: #f1f5f9; }
+    .border-slate-200 { border-color: #e2e8f0; }
+    .border-slate-200\/60 { border-color: rgba(226,232,240,0.6); }
+    .border-teal-100 { border-color: #ccfbf1; }
+    .border-teal-200 { border-color: #99f6e4; }
+    .border-teal-200\/80 { border-color: rgba(153,246,228,0.8); }
+    .border-teal-300 { border-color: #5eead4; }
+    .border-teal-600 { border-color: #0d9488; }
+    .border-rose-200 { border-color: #fecdd3; }
+    .border-amber-100 { border-color: #fef3c7; }
+    .border-amber-200 { border-color: #fde68a; }
+    .border-emerald-200 { border-color: #a7f3d0; }
+    .border-sky-200 { border-color: #bae6fd; }
+    .border-indigo-100 { border-color: #e0e7ff; }
+    .hover\:border-teal-300:hover { border-color: #5eead4; }
+
+    .rounded { border-radius: 0.25rem; }
+    .rounded-md { border-radius: 0.375rem; }
+    .rounded-lg { border-radius: 0.5rem; }
+    .rounded-xl { border-radius: 0.75rem; }
+    .rounded-2xl { border-radius: 1rem; }
+    .rounded-full { border-radius: 9999px; }
+
+    .shadow-xs { box-shadow: 0 1px 2px rgba(15,23,42,0.04); }
+    .shadow-sm { box-shadow: 0 1px 3px rgba(15,23,42,0.06), 0 1px 2px rgba(15,23,42,0.04); }
+    .shadow-lg { box-shadow: 0 10px 15px -3px rgba(15,23,42,0.1); }
+    .shadow-xl { box-shadow: 0 20px 25px -5px rgba(15,23,42,0.12); }
+
+    .overflow-hidden { overflow: hidden; }
+    .overflow-x-auto { overflow-x: auto; }
+    .overflow-y-auto { overflow-y: auto; }
+    .object-cover { object-fit: cover; }
+    .object-contain { object-fit: contain; }
+    .backdrop-blur { backdrop-filter: blur(8px); }
+    .transition { transition: all 0.15s ease; }
+
+    .divide-y > * + * { border-top: 1px solid #f1f5f9; }
+    .bg-slate-200 { background-color: #e2e8f0; }
+    .hover\:bg-slate-50:hover { background-color: #f8fafc; }
+    .px-2\.5 { padding-left: 0.625rem; padding-right: 0.625rem; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .tab-active { color: #0d9488; }
+    .tab-inactive { color: #64748b; }
+    .cursor-pointer { cursor: pointer; }
+    input[type="text"], input[type="number"], input[type="date"], input[type="search"], select, textarea {
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: #0d9488;
+      box-shadow: 0 0 0 2px rgba(13,148,136,0.15);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in { animation: fadeIn 0.2s ease-out; }
+    /* 新版補充 */
+    .-mt-1 { margin-top: -0.25rem; }
+    .ml-2 { margin-left: 0.5rem; }
+    .p-0\.5 { padding: 0.125rem; }
+    .px-1 { padding-left: 0.25rem; padding-right: 0.25rem; }
+    .pr-2 { padding-right: 0.5rem; }
+    .pt-16 { padding-top: 4rem; }
+    .w-2 { width: 0.5rem; } .h-2 { height: 0.5rem; }
+    .w-7 { width: 1.75rem; } .h-7 { height: 1.75rem; }
+    .w-14 { width: 3.5rem; } .h-14 { height: 3.5rem; }
+    .w-20 { width: 5rem; }
+    .max-w-md { max-width: 28rem; }
+    .max-h-64 { max-height: 16rem; }
+    .inline-block { display: inline-block; }
+    .items-end { align-items: flex-end; }
+    .col-span-1 { grid-column: span 1 / span 1; }
+    .col-span-2 { grid-column: span 2 / span 2; }
+    .text-left { text-align: left; }
+    .text-xl { font-size: 1.25rem; line-height: 1.75rem; }
+    .font-normal { font-weight: 400; }
+    .bg-emerald-50 { background-color: #ecfdf5; }
+    .bg-orange-100 { background-color: #ffedd5; }
+    .text-orange-800 { color: #9a3412; }
+    .text-sky-700 { color: #0369a1; }
+    .text-sky-900 { color: #0c4a6e; }
+    .border-sky-100 { border-color: #e0f2fe; }
+    .hover\:text-rose-600:hover { color: #e11d48; }
+    .hover\:text-slate-700:hover { color: #334155; }
+    .hover\:text-slate-900:hover { color: #0f172a; }
+    .hover\:text-teal-700:hover { color: #0f766e; }
+    .hover\:underline:hover { text-decoration: underline; }
+    @media (min-width: 768px) { .md\:col-span-2 { grid-column: span 2 / span 2; } }
+    table { border-collapse: collapse; table-layout: fixed; }
+    th, td { vertical-align: middle; }
+    td.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .whitespace-nowrap { white-space: nowrap; }
+    .meta { column-gap: 0.75rem; row-gap: 0.125rem; }
+    .meta > span { white-space: nowrap; }
+    .logged-out #desktop-nav, .logged-out #mobile-nav { display: none !important; }
+  </style>
+</head>
+<body class="min-h-screen pb-24 md:pb-10 logged-out">
+
+  <!-- 頂部 -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
+    <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="pill" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base font-bold text-slate-900 truncate">保健食品管家</h1>
+          <p class="text-[11px] text-slate-500 truncate">拍照記帳 · 補貨提醒 · 代購 · 統計</p>
+        </div>
+      </div>
+
+      <nav id="desktop-nav" class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+        <button data-nav="reminders" class="nav-btn"><i data-lucide="bell-ring" class="w-4 h-4"></i>補貨提醒</button>
+        <button data-nav="scan" class="nav-btn"><i data-lucide="camera" class="w-4 h-4"></i>拍照記一筆</button>
+        <button data-nav="catalog" class="nav-btn"><i data-lucide="database" class="w-4 h-4"></i>購買資料庫</button>
+        <button data-nav="schedule" class="nav-btn"><i data-lucide="users" class="w-4 h-4"></i>家人排程</button>
+        <button data-nav="proxy" class="nav-btn"><i data-lucide="shopping-bag" class="w-4 h-4"></i>代購</button>
+        <button data-nav="stats" class="nav-btn"><i data-lucide="bar-chart-3" class="w-4 h-4"></i>統計</button>
+      </nav>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-settings" title="設定" class="hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition flex items-center gap-1 text-xs font-medium">
+          <i data-lucide="settings-2" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">設定</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 登入 -->
+  <section id="view-login" class="hidden max-w-md mx-auto px-4 pt-16">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-center space-y-4">
+      <div class="w-14 h-14 rounded-2xl bg-teal-600 text-white flex items-center justify-center mx-auto shadow-sm">
+        <i data-lucide="pill" class="w-7 h-7"></i>
+      </div>
+      <div>
+        <h2 class="text-base font-bold text-slate-900">保健食品管家</h2>
+        <p class="text-xs text-slate-500 mt-1">請用 Google 帳號登入，每個人只看得到自己和被授權的資料</p>
+      </div>
+      <button id="btn-login" class="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm shadow-sm transition">使用 Google 登入</button>
+    </div>
+  </section>
+
+  <section id="view-loading" class="max-w-md mx-auto px-4 pt-16 text-center text-sm text-slate-500">載入中…</section>
+
+  <main id="app" class="hidden max-w-5xl mx-auto px-4 pt-4 space-y-5">
+
+    <!-- 1. 補貨提醒 -->
+    <section id="view-reminders" class="view-section space-y-4 animate-fade-in">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+            <span>急需補貨（≤7 天）</span><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+          </div>
+          <div id="kpi-urgent" class="text-2xl font-bold text-rose-600">0</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">建議立即下單</div>
+        </div>
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+            <span>即將用完（8–21 天）</span><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+          </div>
+          <div id="kpi-soon" class="text-2xl font-bold text-amber-600">0</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">留意特價或海運期</div>
+        </div>
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+            <span>家人每日花費</span><i data-lucide="coins" class="w-3.5 h-3.5 text-teal-600"></i>
+          </div>
+          <div id="kpi-daily-cost" class="text-2xl font-bold text-slate-900">$0</div>
+          <div id="kpi-monthly-cost" class="text-[11px] text-slate-400 mt-0.5">約 $0 / 月</div>
+        </div>
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm">
+          <div class="flex items-center justify-between text-xs text-slate-500 mb-1">
+            <span>基準日期</span><i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-400"></i>
+          </div>
+          <input id="ref-date-input" type="date" class="text-sm font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 w-full mt-0.5" />
+          <div class="text-[11px] text-slate-400 mt-0.5">預設今天，可改日期試算</div>
+        </div>
+      </div>
+
+      <div id="pending-box"></div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 p-2.5 shadow-xs">
+        <div id="reminder-owner-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div id="reminder-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1"></div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="inline-flex bg-white border border-slate-200 rounded-xl p-0.5 text-xs">
+            <button id="btn-rem-view-list" class="px-2.5 py-1 rounded-lg">☰ 條列</button>
+            <button id="btn-rem-view-cards" class="px-2.5 py-1 rounded-lg">⊞ 卡片</button>
+          </div>
+          <button id="btn-export-all-ics" class="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center gap-1.5 transition">
+            <i data-lucide="calendar-plus" class="w-4 h-4"></i>匯出全部提醒（.ics）
+          </button>
+          <button id="btn-go-scan" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 transition">
+            <i data-lucide="camera" class="w-4 h-4"></i>拍照新增購買
+          </button>
+        </div>
+      </div>
+
+      <div id="reminder-list"></div>
+    </section>
+
+    <!-- 2. 拍照記一筆 -->
+    <section id="view-scan" class="view-section hidden space-y-4 animate-fade-in">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">拍照記一筆購買</h2>
+            <p class="text-xs text-slate-500 mt-0.5">拍瓶身或營養標示，自動帶入品名、顆數與成分；金額和瓶數由你填</p>
+          </div>
+          <button id="btn-clear-scan" type="button" class="text-xs text-slate-500 hover:text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200 shrink-0">清空重填</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+          <div class="md:col-span-5 space-y-3">
+            <label for="camera-input" class="block cursor-pointer rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/50 hover:bg-teal-50 transition p-5 text-center">
+              <input id="camera-input" type="file" accept="image/*" capture="environment" class="hidden" />
+              <div id="photo-placeholder" class="space-y-2">
+                <div class="w-12 h-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center mx-auto shadow-sm">
+                  <i data-lucide="camera" class="w-6 h-6"></i>
+                </div>
+                <div class="text-sm font-semibold text-teal-900">點這裡拍照 / 選擇照片</div>
+                <div class="text-xs text-teal-700/80">手機會直接開後鏡頭</div>
+              </div>
+              <div id="photo-preview-wrap" class="hidden space-y-2">
+                <img id="photo-preview" src="" alt="瓶身照片預覽" class="max-h-56 mx-auto rounded-xl object-contain border border-slate-200 bg-white" />
+                <div class="text-xs text-teal-700 font-medium">點一下可重拍或換照片</div>
+              </div>
+            </label>
+            <div id="ai-status" class="hidden rounded-xl border px-3 py-2 text-xs"></div>
+
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700">貼上瓶身文字（不連網解析）</span>
+                <button id="btn-reparse-ocr" type="button" class="text-[11px] text-teal-600 font-semibold hover:underline">擷取顆數與成分</button>
+              </div>
+              <p class="text-[11px] text-slate-500">沒設定 AI 辨識時，可在手機相簿長按照片複製文字，貼到下面：</p>
+              <textarea id="ocr-raw-text" rows="2" placeholder="貼上瓶身英文或中文標籤文字…" class="w-full text-xs bg-white border border-slate-200 rounded-lg p-2 text-slate-700"></textarea>
+            </div>
+          </div>
+
+          <form id="purchase-form" class="md:col-span-7 space-y-3.5">
+            <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div class="sm:col-span-4">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">這筆買給誰</label>
+                <select id="form-member" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold text-teal-800"></select>
+              </div>
+              <div class="sm:col-span-8">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">既有品項（補貨直接選）</label>
+                <select id="form-existing-select" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800"></select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">品牌 / 品項名稱 <span class="text-rose-500">*</span></label>
+                <input id="form-brand" type="text" required placeholder="例如：NOW foods UC-II" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">成分種類</label>
+                <input id="form-category" type="text" list="category-datalist" placeholder="例如：魚油、UC-II、B群" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2" />
+                <datalist id="category-datalist"></datalist>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">詳細成分與劑量備註</label>
+              <textarea id="form-ingredients" rows="2" placeholder="拍照後自動帶入，也可以手動補" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2"></textarea>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">每瓶顆數 <span class="text-rose-500">*</span></label>
+                <input id="form-per-bottle" type="number" min="1" step="1" required placeholder="120" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">瓶數 <span class="text-rose-500">*</span></label>
+                <input id="form-bottles" type="number" min="1" step="1" required value="1" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">實付總價 NT$ <span class="text-rose-500">*</span></label>
+                <input id="form-price" type="number" min="0" step="1" required placeholder="680" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2 font-semibold" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">購買通路</label>
+                <select id="form-channel" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2"></select>
+              </div>
+              <div class="col-span-1">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">下單日期</label>
+                <input id="form-date" type="date" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2" />
+              </div>
+              <div class="col-span-1">
+                <label class="block text-xs font-semibold text-slate-700 mb-1">到貨日期</label>
+                <input id="form-arrived" type="date" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-2" />
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500 -mt-1">到貨日空白 = 還沒到。到貨後在「補貨提醒」按「已到貨」，剩餘量從到貨日開始算。</p>
+
+            <div class="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-3.5 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-teal-900">消耗速度與補貨提醒試算</span>
+                <span id="form-unit-price-badge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-white text-teal-700 border border-teal-200">單顆 $0.00</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-[11px] font-medium text-slate-700 mb-1">每日消耗（依家人排程）</label>
+                  <div id="form-daily" class="text-sm font-bold text-slate-800 bg-white border border-slate-200 rounded-xl px-3 py-1.5">—</div>
+                  <p id="form-schedule-hint" class="text-[10px] text-slate-500 mt-0.5">要改用量請到「家人排程」</p>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-medium text-slate-700 mb-1">提前幾天提醒補貨</label>
+                  <input id="form-lead-days" type="number" min="0" max="90" step="1" value="7" class="w-full text-sm bg-white border border-slate-200 rounded-xl px-3 py-1.5" />
+                  <p class="text-[10px] text-slate-500 mt-0.5">iHerb 建議 14 天以上</p>
+                </div>
+                <div class="bg-white rounded-xl border border-teal-100 p-2.5 flex flex-col justify-center">
+                  <div class="text-[11px] text-slate-500">這批可吃到 / 建議補貨日</div>
+                  <div id="form-estimate-out" class="text-sm font-bold text-teal-700 mt-0.5">—</div>
+                  <div id="form-price-diff" class="text-[11px] text-slate-500 mt-0.5"></div>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2">
+              <i data-lucide="check-circle-2" class="w-4 h-4"></i>儲存這筆購買
+            </button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 購買資料庫 -->
+    <section id="view-catalog" class="view-section hidden space-y-4 animate-fade-in">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">購買資料庫與比價</h2>
+            <p class="text-xs text-slate-500">依庫存歸屬分組；點品項看歷史價格、盤點紀錄與編輯</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="btn-cat-add" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1 transition">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>新增品項
+            </button>
+            <button id="btn-cat-hide-paused" class="px-3 py-1.5 rounded-xl border text-xs font-semibold transition">隱藏未服用</button>
+            <div class="inline-flex bg-slate-100 border border-slate-200 rounded-xl p-0.5 text-xs">
+              <button id="btn-cat-view-list" class="px-2.5 py-1 rounded-lg">☰ 條列</button>
+              <button id="btn-cat-view-cards" class="px-2.5 py-1 rounded-lg">⊞ 卡片</button>
+            </div>
+          </div>
+        </div>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div id="catalog-owner-tabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+          <div class="flex items-center gap-2">
+            <input id="catalog-search" type="search" placeholder="搜尋品牌或成分…" class="text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 w-full sm:w-48" />
+            <select id="catalog-cat-filter" class="text-sm bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5"></select>
+          </div>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-3 border border-slate-100">
+          <div class="text-xs font-semibold text-slate-600 mb-2">各成員每日花費（NT$/日）</div>
+          <div id="cost-chart-bars" class="space-y-2"></div>
+        </div>
+      </div>
+      <div id="catalog-list"></div>
+    </section>
+
+    <!-- 4. 家人排程 -->
+    <section id="view-schedule" class="view-section hidden space-y-4 animate-fade-in">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">家人每日服用排程</h2>
+            <p class="text-xs text-slate-500">改顆數或暫停，補貨提醒會跟著重算</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-manage-members" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1 border border-slate-200">
+              <i data-lucide="users" class="w-3.5 h-3.5"></i>管理成員
+            </button>
+            <button id="btn-add-schedule" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>新增服用項目
+            </button>
+          </div>
+        </div>
+        <div id="member-tabs" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+        <div id="schedule-shared-note" class="hidden text-xs bg-sky-50 text-sky-800 border border-sky-200 rounded-xl px-3 py-2 flex items-center gap-2">
+          <i data-lucide="info" class="w-4 h-4 shrink-0 text-sky-600"></i><span></span>
+        </div>
+      </div>
+      <div id="schedule-content" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-start"></div>
+    </section>
+
+    <!-- 5. 代購 -->
+    <section id="view-proxy" class="view-section hidden space-y-4 animate-fade-in">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">代購</h2>
+            <p class="text-xs text-slate-500">幫親友買的東西。從對方拿到的那天開始算用量，金額會列入統計</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-proxy-add-group" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1 border border-slate-200">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>新增群組
+            </button>
+            <button id="btn-proxy-add-item" class="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>新增品項
+            </button>
+          </div>
+        </div>
+        <div id="proxy-group-tabs" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+        <div id="proxy-group-summary"></div>
+      </div>
+      <div id="proxy-items" class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start"></div>
+    </section>
+
+    <!-- 6. 統計 -->
+    <section id="view-stats" class="view-section hidden space-y-4 animate-fade-in">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">花費統計</h2>
+            <p class="text-xs text-slate-500">家人的購買和代購分開列，也有合計</p>
+          </div>
+          <select id="stats-year" class="text-sm bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5"></select>
+        </div>
+        <div id="stats-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+        <div class="text-sm font-bold text-slate-900">每月花費</div>
+        <div id="stats-monthly"></div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+          <div class="text-sm font-bold text-slate-900">家人（依購買對象）</div>
+          <div id="stats-members"></div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+          <div class="text-sm font-bold text-slate-900">代購（依群組）</div>
+          <div id="stats-proxy"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 手機底部導覽 -->
+  <nav id="mobile-nav" class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1 py-1.5 flex justify-around items-center">
+    <button data-nav="reminders" class="mobile-nav-btn"><i data-lucide="bell-ring" class="w-5 h-5"></i><span>提醒</span></button>
+    <button data-nav="scan" class="mobile-nav-btn"><i data-lucide="camera" class="w-5 h-5"></i><span>記一筆</span></button>
+    <button data-nav="catalog" class="mobile-nav-btn"><i data-lucide="database" class="w-5 h-5"></i><span>資料庫</span></button>
+    <button data-nav="schedule" class="mobile-nav-btn"><i data-lucide="users" class="w-5 h-5"></i><span>排程</span></button>
+    <button data-nav="proxy" class="mobile-nav-btn"><i data-lucide="shopping-bag" class="w-5 h-5"></i><span>代購</span></button>
+    <button data-nav="stats" class="mobile-nav-btn"><i data-lucide="bar-chart-3" class="w-5 h-5"></i><span>統計</span></button>
+  </nav>
+
+  <!-- 彈出視窗 -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+    <div id="modal-card" class="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] overflow-y-auto shadow-xl border border-slate-200 p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 id="modal-title" class="text-base font-bold text-slate-900">詳情</h3>
+        <button id="modal-close" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="modal-body" class="space-y-3 text-sm"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed top-16 right-4 z-50 max-w-xs bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    // ==========================================
+    // 0. 設定
+    // ==========================================
+    const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
+    const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const TIME_SLOTS = ['早上（空腹）', '午餐前30分', '午餐後', '晚餐後', '睡前'];
+    const CHANNELS = ['iHerb', '蝦皮', '好市多', 'Momo/網購', '藥局/實體', '其他'];
+    const ACTIVE = '服用中';
+    const GROUP_BADGES = [
+      'bg-teal-100 text-teal-800', 'bg-violet-100 text-violet-800', 'bg-sky-100 text-sky-800',
+      'bg-amber-100 text-amber-800', 'bg-rose-100 text-rose-700', 'bg-emerald-100 text-emerald-700'
+    ];
+    const BAR_COLORS = ['#0d9488', '#8b5cf6', '#0284c7', '#f59e0b', '#e11d48', '#059669'];
+    const PROXY_BADGE = 'bg-orange-100 text-orange-800';
+
+    const SVG_ICONS = {
+      'pill': '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>',
+      'bell-ring': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/><path d="M22 8c0-2.3-.8-4.3-2-6"/>',
+      'camera': '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+      'database': '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
+      'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+      'settings-2': '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+      'coins': '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
+      'calendar': '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+      'calendar-plus': '<path d="M8 2v4"/><path d="M16 2v4"/><path d="M21 13V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8"/><path d="M3 10h18"/><path d="M16 19h6"/><path d="M19 16v6"/>',
+      'sliders-horizontal': '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>',
+      'check-circle-2': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      'plus': '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+      'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      'trash-2': '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+      'sunrise': '<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
+      'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      'sunset': '<path d="M12 10V2"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m16 6-4 4-4-4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
+      'moon': '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      'shopping-bag': '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+      'bar-chart-3': '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+      'pencil': '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
+      'truck': '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+      'clipboard-check': '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>'
+    };
+    const lucide = {
+      createIcons() {
+        document.querySelectorAll('[data-lucide]').forEach(el => {
+          const paths = SVG_ICONS[el.getAttribute('data-lucide')];
+          if (!paths) return;
+          const cls = el.getAttribute('class') || 'w-4 h-4';
+          el.outerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${cls}">${paths}</svg>`;
+        });
+      }
+    };
+
+    // ==========================================
+    // 1. 狀態
+    // ==========================================
+    let me = null;
+    const db = { members: [], grants: [], products: [], schedules: [], purchases: [], counts: [], pgroups: [], pitems: [], ppurchases: [] };
+    const ui = {
+      tab: 'reminders', remFilter: 'active', remOwner: 'all', remView: 'list',
+      catOwner: null, catView: 'list', hideInactive: true,
+      activeMember: null, proxyGroup: null, statsYear: 'all', refDate: todayStr()
+    };
+    let currentPhotoDataUrl = '';
+
+    // ==========================================
+    // 2. 小工具
+    // ==========================================
+    function $(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function todayStr() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }); }
+    function dayNum(s) { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; }
+    function numToDate(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+    function addDays(s, n) { return numToDate(dayNum(s) + Math.round(n)); }
+    function diffDays(a, b) { return dayNum(b) - dayNum(a); }
+    function money(n) { return '$' + Math.round(Number(n) || 0).toLocaleString('zh-TW'); }
+    function num1(n) { return (Math.round(Number(n) * 10) / 10).toString(); }
+    function showToast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+    function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+    function lsSet(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }
+
+    function prod(id) { return db.products.find(p => p.id === id); }
+    function member(id) { return db.members.find(m => m.id === id); }
+    function canWrite(m) {
+      if (!m || !me) return false;
+      return m.owner_user === me.id || db.grants.some(g => g.member_id === m.id && g.grantee_user === me.id && g.can_edit);
+    }
+    function groupKeyOf(m) { return m.owner_user + '|' + (m.stock_group || m.name); }
+    function groupLabelOf(key) { return key.split('|').slice(1).join('|'); }
+    function getGroups() {
+      const out = [];
+      db.members.forEach(m => {
+        const key = groupKeyOf(m);
+        let g = out.find(x => x.key === key);
+        if (!g) { g = { key, label: groupLabelOf(key), members: [] }; out.push(g); }
+        g.members.push(m);
+      });
+      return out;
+    }
+    function groupBadge(key) {
+      const idx = getGroups().findIndex(g => g.key === key);
+      return GROUP_BADGES[(idx < 0 ? 0 : idx) % GROUP_BADGES.length];
+    }
+    function pillsOf(p) { return Number(p.qty_per_bottle) || 0; }
+    function purchaseTotal(r) { return Number(r.paid_unit_price) * Number(r.qty); }
+    function purchaseDate(r) { return r.ordered_at || r.arrived_at || null; }
+
+    // ==========================================
+    // 3. 讀取資料
+    // ==========================================
+    async function loadAll() {
+      const q = await Promise.all([
+        sb.from('members').select('*').order('created_at'),
+        sb.from('member_grants').select('*'),
+        sb.from('products').select('*').order('id'),
+        sb.from('schedules').select('*').order('created_at'),
+        sb.from('purchases').select('*').order('created_at', { ascending: false }),
+        sb.from('stock_counts').select('*').order('counted_on', { ascending: false }),
+        sb.from('proxy_groups').select('*').order('created_at'),
+        sb.from('proxy_items').select('*').order('created_at'),
+        sb.from('proxy_purchases').select('*').order('created_at', { ascending: false })
+      ]);
+      const names = ['members', 'grants', 'products', 'schedules', 'purchases', 'counts', 'pgroups', 'pitems', 'ppurchases'];
+      const errors = [];
+      q.forEach((res, i) => {
+        if (res.error) { errors.push(names[i] + '：' + res.error.message); db[names[i]] = []; }
+        else db[names[i]] = res.data || [];
+      });
+      _bucketCache = null;
+      if (errors.length) showToast('有資料表讀取失敗，請確認 SQL 是否都執行過：' + errors[0]);
+    }
+
+    async function write(promise, okMsg) {
+      const { error } = await promise;
+      if (error) { showToast('儲存失敗：' + error.message); return false; }
+      await loadAll();
+      renderCurrent();
+      if (okMsg) showToast(okMsg);
+      return true;
+    }
+
+    // ==========================================
+    // 4. 庫存計算
+    // ==========================================
+    // 從起點逐日扣用量；arrivals = [{d: 日數, q: 數量}]
+    function simulate(startNum, startPool, arrivals, rate, refNum) {
+      const arr = arrivals.slice().sort((a, b) => a.d - b.d);
+      let pool = startPool, i = 0, lastEmpty = null, remainAtRef = null, runOut = null;
+      const end = refNum + 3650;
+      for (let d = startNum; d <= end; d++) {
+        while (i < arr.length && arr[i].d <= d) { pool += arr[i].q; i++; }
+        if (d === refNum) remainAtRef = Math.max(0, pool);
+        if (pool <= 0 && rate > 0) {
+          if (d < refNum) { if (lastEmpty === null) lastEmpty = d; }
+          else if (i >= arr.length || arr[i].d > d) { runOut = d; break; }
+        } else if (d < refNum) {
+          lastEmpty = null;
+        }
+        if (rate <= 0 && d >= refNum) break;
+        pool -= rate;
+        if (pool < 0) pool = 0;
+      }
+      if (remainAtRef === null) remainAtRef = Math.max(0, pool);
+      if (remainAtRef <= 0 && lastEmpty !== null) runOut = lastEmpty;
+      return { remain: remainAtRef, runOut: runOut === null ? null : numToDate(runOut) };
+    }
+
+    function statusOf(daily, remain, runOut, lead) {
+      if (daily <= 0) return { status: 'paused' };
+      if (remain === null) return { status: 'nodata' };
+      const daysLeft = runOut ? diffDays(ui.refDate, runOut) : null;
+      const remindDate = runOut ? addDays(runOut, -lead) : null;
+      let status = 'ok';
+      if (daysLeft !== null && daysLeft <= 7) status = 'urgent';
+      else if (daysLeft !== null && (daysLeft <= 21 || ui.refDate >= remindDate)) status = 'soon';
+      return { status, daysLeft, remindDate };
+    }
+
+    // 家人的庫存桶：(庫存歸屬, 品項)
+    let _bucketCache = null;
+    function familyBuckets() {
+      if (_bucketCache && _bucketCache.ref === ui.refDate) return _bucketCache.list;
+      const list = buildFamilyBuckets();
+      _bucketCache = { ref: ui.refDate, list };
+      return list;
+    }
+    function buildFamilyBuckets() {
+      const map = new Map();
+      const touch = (m, pid) => {
+        if (!m || !prod(pid)) return null;
+        const key = groupKeyOf(m) + '::' + pid;
+        if (!map.has(key)) map.set(key, { key, groupKey: groupKeyOf(m), productId: pid });
+        return map.get(key);
+      };
+      db.schedules.forEach(s => touch(member(s.member_id), s.product_id));
+      db.purchases.forEach(r => touch(member(r.member_id), r.product_id));
+      db.counts.forEach(c => touch(member(c.member_id), c.product_id));
+      return Array.from(map.values()).map(b => ({ ...b, ...bucketMetrics(b) }));
+    }
+
+    function bucketMetrics(b) {
+      const p = prod(b.productId);
+      const inGroup = m => m && groupKeyOf(m) === b.groupKey;
+      const consumersMap = new Map();
+      db.schedules.forEach(s => {
+        const m = member(s.member_id);
+        if (!inGroup(m) || s.product_id !== b.productId) return;
+        if (s.status !== ACTIVE || Number(s.dose) <= 0) return;
+        const daily = Number(s.dose) * Number(s.days_per_week) / 7;
+        consumersMap.set(m.name, (consumersMap.get(m.name) || 0) + daily);
+      });
+      const consumers = Array.from(consumersMap, ([name, daily]) => ({ name, daily }));
+      const daily = consumers.reduce((a, c) => a + c.daily, 0);
+
+      const purchases = db.purchases.filter(r => r.product_id === b.productId && inGroup(member(r.member_id)));
+      const counts = db.counts.filter(c => c.product_id === b.productId && inGroup(member(c.member_id)));
+      const pending = purchases.filter(r => !r.arrived_at);
+      const arrivals = purchases.filter(r => r.arrived_at).map(r => ({ d: dayNum(r.arrived_at), q: Number(r.qty) * pillsOf(p) }));
+
+      let remain = null, runOut = null, baseline = null;
+      const refNum = dayNum(ui.refDate);
+      const validCounts = counts.filter(c => c.counted_on <= ui.refDate);
+      if (validCounts.length) {
+        const last = validCounts.map(c => c.counted_on).sort().pop();
+        const qty = validCounts.filter(c => c.counted_on === last).reduce((a, c) => a + Number(c.qty), 0);
+        baseline = { date: last, qty };
+        const after = arrivals.filter(a => a.d > dayNum(last));
+        ({ remain, runOut } = simulate(dayNum(last), qty, after, daily, refNum));
+      } else if (arrivals.length) {
+        const first = Math.min(...arrivals.map(a => a.d));
+        ({ remain, runOut } = simulate(first, 0, arrivals, daily, refNum));
+      }
+
+      const priced = purchases.filter(r => Number(r.paid_unit_price) > 0 && pillsOf(p) > 0)
+        .sort((x, y) => (purchaseDate(y) || '').localeCompare(purchaseDate(x) || ''));
+      const unitPrice = priced.length
+        ? Number(priced[0].paid_unit_price) / pillsOf(p)
+        : (pillsOf(p) > 0 ? Number(p.bottle_price) / pillsOf(p) : 0);
+
+      const st = statusOf(daily, remain, runOut, Number(p.lead_days ?? 7));
+      return {
+        kind: 'family', product: p, consumers, daily, remain, runOut, baseline, pending,
+        purchases, counts, unitPrice, lead: Number(p.lead_days ?? 7), ...st,
+        name: p.brand, category: p.category, ownerLabel: groupLabelOf(b.groupKey)
+      };
+    }
+
+    // 代購品項
+    function proxyMetrics(it) {
+      const rate = Number(it.dose) / Math.max(1, Number(it.every_days));
+      const purchases = db.ppurchases.filter(r => r.item_id === it.id);
+      const pending = purchases.filter(r => !r.arrival_date);
+      const arrivals = purchases.filter(r => r.arrival_date).map(r => ({ d: dayNum(r.arrival_date), q: Number(r.count) }));
+      let remain = null, runOut = null;
+      const refNum = dayNum(ui.refDate);
+      if (it.counted_on && it.counted_qty !== null && it.counted_on <= ui.refDate) {
+        const after = arrivals.filter(a => a.d > dayNum(it.counted_on));
+        ({ remain, runOut } = simulate(dayNum(it.counted_on), Number(it.counted_qty), after, rate, refNum));
+      } else if (arrivals.length) {
+        ({ remain, runOut } = simulate(Math.min(...arrivals.map(a => a.d)), 0, arrivals, rate, refNum));
+      }
+      const g = db.pgroups.find(x => x.id === it.group_id);
+      const st = statusOf(rate, remain, runOut, Number(it.lead_days ?? 7));
+      const totalAmount = purchases.reduce((a, r) => a + Number(r.amount), 0);
+      const lastCount = purchases.length ? Number(purchases.slice().sort((x, y) => (y.arrival_date || y.bought_on || '').localeCompare(x.arrival_date || x.bought_on || ''))[0].count) : 0;
+      return {
+        kind: 'proxy', item: it, group: g, key: 'proxy::' + it.id, rate, remain, runOut, pending, purchases,
+        totalAmount, lastCount, lead: Number(it.lead_days ?? 7), ...st,
+        name: it.name, category: '代購', ownerLabel: '代購・' + (g ? g.name : ''), unit: it.unit || '顆'
+      };
+    }
+    function proxyRateText(it) {
+      const n = Number(it.every_days);
+      return n === 1 ? `每天 ${num1(it.dose)} ${it.unit}` : `每 ${n} 天 ${num1(it.dose)} ${it.unit}`;
+    }
+
+    function memberDailyCost(m) {
+      return db.schedules.filter(s => s.member_id === m.id && s.status === ACTIVE && Number(s.dose) > 0)
+        .reduce((sum, s) => {
+          const b = familyBuckets().find(x => x.groupKey === groupKeyOf(m) && x.productId === s.product_id);
+          const unit = b ? b.unitPrice : 0;
+          return sum + unit * Number(s.dose) * Number(s.days_per_week) / 7;
+        }, 0);
+    }
+
+    // ==========================================
+    // 5. 登入
+    // ==========================================
+    async function init() {
+      const { data } = await sb.auth.getSession();
+      me = data.session?.user ?? null;
+      sb.auth.onAuthStateChange((_e, session) => {
+        const was = me?.id;
+        me = session?.user ?? null;
+        if ((me?.id) !== was) me ? showApp() : showLogin();
+      });
+      me ? showApp() : showLogin();
+    }
+    function showLogin() {
+      $('view-loading').classList.add('hidden');
+      $('view-login').classList.remove('hidden');
+      ['app', 'btn-settings'].forEach(id => $(id).classList.add('hidden'));
+      document.body.classList.add('logged-out');
+      lucide.createIcons();
+    }
+    async function showApp() {
+      $('view-login').classList.add('hidden');
+      $('view-loading').classList.remove('hidden');
+      await loadAll();
+      $('view-loading').classList.add('hidden');
+      ['app', 'btn-settings'].forEach(id => $(id).classList.remove('hidden'));
+      document.body.classList.remove('logged-out');
+      switchTab(ui.tab);
+    }
+
+    // ==========================================
+    // 6. 分頁
+    // ==========================================
+    function switchTab(tab) {
+      ui.tab = tab;
+      document.querySelectorAll('.view-section').forEach(s => s.classList.add('hidden'));
+      $('view-' + tab).classList.remove('hidden');
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const on = btn.dataset.nav === tab;
+        btn.className = 'nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-1.5 ' +
+          (on ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600 hover:text-slate-900');
+      });
+      document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
+        const on = btn.dataset.nav === tab;
+        btn.className = 'mobile-nav-btn flex flex-col items-center gap-0.5 px-1.5 py-1 text-[11px] font-medium ' + (on ? 'tab-active' : 'tab-inactive');
+      });
+      renderCurrent();
+      window.scrollTo(0, 0);
+    }
+    function renderCurrent() {
+      const t = ui.tab;
+      if (t === 'reminders') renderReminders();
+      if (t === 'scan') populateScanDropdowns();
+      if (t === 'catalog') renderCatalog();
+      if (t === 'schedule') renderSchedule();
+      if (t === 'proxy') renderProxy();
+      if (t === 'stats') renderStats();
+      lucide.createIcons();
+    }
+
+    const BADGES = {
+      urgent: { text: '急需補貨', cls: 'bg-rose-100 text-rose-700 border-rose-200', bar: 'bg-rose-500' },
+      soon: { text: '即將用完', cls: 'bg-amber-100 text-amber-800 border-amber-200', bar: 'bg-amber-500' },
+      ok: { text: '庫存充足', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200', bar: 'bg-teal-500' },
+      nodata: { text: '未盤點', cls: 'bg-slate-100 text-slate-600 border-slate-200', bar: 'bg-slate-400' },
+      paused: { text: '暫停 / 偶爾吃', cls: 'bg-slate-100 text-slate-600 border-slate-200', bar: 'bg-slate-400' }
+    };
+
+    // ==========================================
+    // 7. 補貨提醒
+    // ==========================================
+    function allReminderItems() {
+      return [...familyBuckets(), ...db.pitems.map(proxyMetrics)];
+    }
+
+    function renderReminders() {
+      $('ref-date-input').value = ui.refDate;
+      const groups = getGroups();
+      const owners = [{ key: 'all', label: '全部' }, ...groups.map(g => ({ key: g.key, label: g.label })), { key: 'proxy', label: '代購' }];
+      if (!owners.some(o => o.key === ui.remOwner)) ui.remOwner = 'all';
+      $('reminder-owner-filters').innerHTML = `<span class="text-[11px] font-semibold text-slate-400 px-1.5 shrink-0">庫存歸屬：</span>` +
+        owners.map(o => `<button data-owner="${esc(o.key)}" class="px-3 py-1 rounded-lg text-xs shrink-0 ${ui.remOwner === o.key ? 'font-semibold bg-teal-600 text-white' : 'font-medium bg-slate-100 text-slate-700 hover:bg-slate-200'}">${esc(o.label)}</button>`).join('');
+
+      const filters = [['active', '需要追蹤'], ['urgent', '急需補貨'], ['soon', '即將用完'], ['ok', '庫存充足'], ['nodata', '未盤點'], ['paused', '暫停/偶爾吃']];
+      $('reminder-filters').innerHTML = filters.map(([k, l]) =>
+        `<button data-filter="${k}" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 ${ui.remFilter === k ? 'bg-teal-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${l}</button>`).join('');
+
+      const isList = ui.remView === 'list';
+      $('btn-rem-view-list').className = 'px-2.5 py-1 rounded-lg ' + (isList ? 'font-semibold bg-teal-600 text-white' : 'font-medium text-slate-600');
+      $('btn-rem-view-cards').className = 'px-2.5 py-1 rounded-lg ' + (!isList ? 'font-semibold bg-teal-600 text-white' : 'font-medium text-slate-600');
+
+      const all = allReminderItems();
+      const scoped = all.filter(x => ui.remOwner === 'all'
+        || (ui.remOwner === 'proxy' ? x.kind === 'proxy' : (x.kind === 'family' && x.groupKey === ui.remOwner)));
+      $('kpi-urgent').textContent = scoped.filter(x => x.status === 'urgent').length;
+      $('kpi-soon').textContent = scoped.filter(x => x.status === 'soon').length;
+      const totalDaily = db.members.reduce((s, m) => s + memberDailyCost(m), 0);
+      $('kpi-daily-cost').textContent = money(totalDaily);
+      $('kpi-monthly-cost').textContent = `約 ${money(totalDaily * 30)} / 月`;
+
+      renderPending();
+
+      const order = { urgent: 0, soon: 1, nodata: 2, ok: 3, paused: 4 };
+      const list = scoped.filter(x => ui.remFilter === 'active' ? x.status !== 'paused' : x.status === ui.remFilter)
+        .sort((a, b) => (order[a.status] - order[b.status]) || ((a.daysLeft ?? 9999) - (b.daysLeft ?? 9999)));
+
+      const el = $('reminder-list');
+      if (!list.length) {
+        el.className = '';
+        el.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">這個分類目前沒有品項</div>`;
+        return;
+      }
+      el.className = isList ? 'bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden divide-y' : 'grid grid-cols-1 md:grid-cols-2 gap-3';
+      el.innerHTML = list.map(x => isList ? reminderRow(x) : reminderCard(x)).join('');
+    }
+
+    function rateText(x) {
+      if (x.kind === 'proxy') return proxyRateText(x.item);
+      if (x.consumers.length) return x.consumers.map(c => `${c.name} ${num1(c.daily)}/日`).join(' · ');
+      return '未排入每日服用';
+    }
+    function remainText(x) {
+      const unit = x.kind === 'proxy' ? x.unit : '顆';
+      if (x.remain === null) return x.pending.length ? `${x.pending.length} 筆未到貨` : '尚無到貨或盤點';
+      return `剩 ${num1(x.remain)} ${unit}`;
+    }
+    function badgeCls(x) { return x.kind === 'proxy' ? PROXY_BADGE : groupBadge(x.groupKey); }
+    function daysChip(x) {
+      const b = BADGES[x.status];
+      if (x.daysLeft !== null && x.daysLeft !== undefined && (x.status === 'urgent' || x.status === 'soon' || x.status === 'ok')) {
+        return x.daysLeft <= 0 ? '已用完' : `剩 ${x.daysLeft} 天`;
+      }
+      return b.text;
+    }
+    function actionButtons(x, compact) {
+      const id = esc(x.key);
+      const cls = compact ? 'p-1.5 rounded-lg' : 'py-1.5 px-2.5 rounded-xl text-xs font-medium flex items-center gap-1 transition';
+      const label = (t) => compact ? '' : t;
+      return `
+        <button data-action="buy" data-id="${id}" title="記一筆購買" class="${cls} bg-teal-50 hover:bg-teal-100 text-teal-700 ${compact ? '' : 'flex-1 justify-center font-semibold'}"><i data-lucide="${x.kind === 'proxy' ? 'plus' : 'camera'}" class="w-3.5 h-3.5"></i>${label('記一筆購買')}</button>
+        <button data-action="ics" data-id="${id}" title="加入行事曆" class="${cls} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>${label('提醒')}</button>
+        <button data-action="adjust" data-id="${id}" title="${x.kind === 'proxy' ? '編輯' : '盤點 / 調整'}" class="${cls} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>${label(x.kind === 'proxy' ? '編輯' : '盤點')}</button>`;
+    }
+    function reminderRow(x) {
+      const b = BADGES[x.status];
+      const price = x.kind === 'family' && x.unitPrice > 0 ? `<span>$${x.unitPrice.toFixed(1)}/顆</span>` : '';
+      return `
+        <div class="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50 transition">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${badgeCls(x)}">${esc(x.ownerLabel)}</span>
+              <span class="text-sm font-bold text-slate-900 truncate">${esc(x.name)}</span>
+              ${x.kind === 'family' && x.category ? `<span class="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">${esc(x.category)}</span>` : ''}
+            </div>
+            <div class="meta text-[11px] text-slate-500 mt-0.5 flex items-center flex-wrap">
+              <span>${esc(rateText(x))}</span>
+              <span>${esc(remainText(x))}</span>
+              ${x.remindDate && x.status !== 'paused' ? `<span>提醒日 <strong class="text-slate-700">${x.remindDate}</strong></span>` : ''}
+              ${price}
+            </div>
+          </div>
+          <div class="flex items-center justify-end gap-1.5 shrink-0">
+            <span class="text-[11px] font-bold px-2 py-0.5 rounded-md border whitespace-nowrap ${b.cls}">${daysChip(x)}</span>
+            ${actionButtons(x, true)}
+          </div>
+        </div>`;
+    }
+    function reminderCard(x) {
+      const b = BADGES[x.status];
+      const full = x.kind === 'proxy' ? (x.lastCount || 0) : (pillsOf(x.product) || 0);
+      const pct = full > 0 && x.remain !== null ? Math.min(100, Math.max(0, Math.round(x.remain / full * 100))) : 0;
+      const unit = x.kind === 'proxy' ? x.unit : '顆';
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col justify-between gap-3">
+          <div class="space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] font-bold px-2 py-0.5 rounded-md ${badgeCls(x)}">${esc(x.ownerLabel)}</span>
+                  ${x.kind === 'family' && x.category ? `<span class="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">${esc(x.category)}</span>` : ''}
+                  <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md border ${b.cls}">${b.text}</span>
+                </div>
+                <h3 class="text-sm font-bold text-slate-900 mt-1 truncate">${esc(x.name)}</h3>
+              </div>
+              <div class="text-right shrink-0">
+                ${x.daysLeft !== null && x.daysLeft !== undefined && x.status !== 'paused'
+                  ? `<div class="text-lg font-bold ${x.status === 'urgent' ? 'text-rose-600' : (x.status === 'soon' ? 'text-amber-600' : 'text-slate-800')}">${daysChip(x)}</div>`
+                  : `<div class="text-xs font-medium text-slate-400">—</div>`}
+                <div class="text-[11px] text-slate-500">${x.remain !== null ? `${num1(x.remain)} ${unit}` : '—'}</div>
+              </div>
+            </div>
+            <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div class="h-full ${b.bar} rounded-full transition-all" style="width:${pct}%"></div>
+            </div>
+            <div class="flex items-center justify-between text-xs text-slate-600 flex-wrap gap-1">
+              <span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium">${esc(rateText(x))}</span>
+              <span class="font-medium">${x.kind === 'family' ? (x.unitPrice > 0 ? `$${x.unitPrice.toFixed(1)}/顆` : '尚未有價格') : `累計 ${money(x.totalAmount)}`}</span>
+            </div>
+            ${x.runOut && x.status !== 'paused' ? `
+              <div class="text-[11px] text-slate-500 bg-slate-50 rounded-xl px-3 py-1.5 flex items-center justify-between">
+                <span>建議補貨日：<strong class="text-slate-800">${x.remindDate}</strong></span>
+                <span>預計用完：${x.runOut}</span>
+              </div>` : ''}
+          </div>
+          <div class="flex items-center gap-2 pt-1 border-t border-slate-100">${actionButtons(x, false)}</div>
+        </div>`;
+    }
+
+    function renderPending() {
+      const fam = db.purchases.filter(r => !r.arrived_at && r.ordered_at)
+        .map(r => ({ kind: 'family', id: r.id, name: prod(r.product_id)?.brand || r.product_id, who: member(r.member_id)?.name || '', date: r.ordered_at, qty: `${r.qty} 瓶` }));
+      const prx = db.ppurchases.filter(r => !r.arrival_date)
+        .map(r => {
+          const it = db.pitems.find(i => i.id === r.item_id);
+          const g = it && db.pgroups.find(x => x.id === it.group_id);
+          return { kind: 'proxy', id: r.id, name: it ? it.name : '', who: '代購・' + (g ? g.name : ''), date: r.bought_on, qty: `${num1(r.count)} ${it ? it.unit : ''}` };
+        });
+      const list = [...fam, ...prx].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+      const box = $('pending-box');
+      if (!list.length) { box.innerHTML = ''; return; }
+      box.innerHTML = `
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-3.5 py-2.5 bg-sky-50 border-b border-sky-100 flex items-center gap-1.5 text-sm font-bold text-sky-900">
+            <i data-lucide="truck" class="w-4 h-4"></i>等待到貨（${list.length} 筆）
+          </div>
+          <div class="divide-y">
+            ${list.map(x => {
+              const waited = x.date ? diffDays(x.date, ui.refDate) : null;
+              const late = waited !== null && waited > 21;
+              return `
+                <div class="px-3.5 py-2 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold text-slate-900 truncate">${esc(x.name)}</div>
+                    <div class="text-[11px] ${late ? 'text-rose-600 font-semibold' : 'text-slate-500'}">${esc(x.who)} · ${esc(x.qty)} · ${x.date ? `${x.date} 下單，已 ${waited} 天` : '未填下單日'}${late ? '，請確認是否已到' : ''}</div>
+                  </div>
+                  <button data-arrive="${x.kind}:${x.id}" class="shrink-0 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">已到貨</button>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }
+
+    function openArriveModal(kind, id) {
+      openModal('確認到貨日', `
+        <form id="arrive-form" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">${kind === 'proxy' ? '對方拿到的日期' : '到貨日期'}</label>
+            <input id="arrive-date" type="date" value="${todayStr()}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">確認</button>
+          </div>
+        </form>`);
+      $('arrive-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const d = $('arrive-date').value || todayStr();
+        closeModal();
+        if (kind === 'proxy') await write(sb.from('proxy_purchases').update({ arrival_date: d }).eq('id', id), '已記錄拿到日期');
+        else await write(sb.from('purchases').update({ arrived_at: d }).eq('id', id), '已記錄到貨日');
+      });
+    }
+
+    function findReminder(key) { return allReminderItems().find(x => x.key === key); }
+
+    function icsFor(list, filename) {
+      const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SupplementTracker//TW'];
+      list.forEach(x => {
+        const dt = x.remindDate.replace(/-/g, '');
+        lines.push('BEGIN:VEVENT', `UID:restock-${x.key.replace(/[^\w-]/g, '')}-${dt}@supplement.local`,
+          `DTSTART;VALUE=DATE:${dt}`, `DTEND;VALUE=DATE:${addDays(x.remindDate, 1).replace(/-/g, '')}`,
+          `SUMMARY:[${x.ownerLabel}] 補貨提醒：${x.name}`, `DESCRIPTION:預計用完日：${x.runOut}`, 'END:VEVENT');
+      });
+      lines.push('END:VCALENDAR');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' }));
+      a.download = filename;
+      a.click();
+    }
+
+    // ==========================================
+    // 8. 盤點 / 調整（家人）
+    // ==========================================
+    function openAdjustModal(x) {
+      const p = x.product;
+      const g = getGroups().find(gr => gr.key === x.groupKey);
+      const writable = g ? g.members.filter(canWrite) : [];
+      const target = writable.find(m => db.schedules.some(s => s.member_id === m.id && s.product_id === p.id)) || writable[0];
+      const countsHtml = x.counts.length ? x.counts.slice().sort((a, b) => b.counted_on.localeCompare(a.counted_on)).map(c => `
+        <div class="flex items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-1.5 border border-slate-100 text-xs">
+          <span>${c.counted_on} · 剩 ${num1(c.qty)} 顆 ${c.note ? '· ' + esc(c.note) : ''}</span>
+          <button data-del-count="${c.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+        </div>`).join('') : '<p class="text-xs text-slate-400">還沒有盤點紀錄</p>';
+
+      openModal(`盤點與提醒 — ${p.brand}`, `
+        <div class="text-xs text-slate-600 bg-teal-50/60 border border-teal-100 rounded-xl p-3 space-y-1">
+          <div><strong>庫存歸屬：</strong>${esc(x.ownerLabel)}</div>
+          <div><strong>目前估計：</strong>${x.remain === null ? '尚無資料' : num1(x.remain) + ' 顆'}${x.runOut ? `，預計 ${x.runOut} 用完` : ''}</div>
+          <div><strong>每日消耗：</strong>${x.daily > 0 ? num1(x.daily) + ' 顆（依家人排程）' : '未排入每日服用'}</div>
+        </div>
+        ${target ? `
+        <form id="count-form" class="space-y-3">
+          <div class="text-xs font-bold text-slate-700">新增盤點（從這天起重新計算）</div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">盤點日期</label>
+              <input id="cnt-date" type="date" value="${ui.refDate}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">實際剩幾顆（含未開封）</label>
+              <input id="cnt-qty" type="number" min="0" step="1" required class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <input id="cnt-note" type="text" placeholder="備註（例如：1 瓶 + 12 顆）" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          <button type="submit" class="w-full py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存盤點</button>
+        </form>` : '<p class="text-xs text-rose-600">你沒有這組庫存的編輯權限</p>'}
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+          <div class="text-xs font-bold text-slate-700">盤點紀錄</div>
+          <div id="count-list" class="space-y-1.5">${countsHtml}</div>
+        </div>
+        <form id="lead-form" class="flex items-end gap-2 pt-2 border-t border-slate-100">
+          <div class="flex-1">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">提前幾天提醒（這個品項）</label>
+            <input id="lead-days" type="number" min="0" max="90" value="${x.lead}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          </div>
+          <button type="submit" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">儲存</button>
+        </form>
+        <p class="text-[11px] text-slate-500">要改每日用量或暫停，請到「家人排程」。</p>`);
+
+      if (target) $('count-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const row = { member_id: target.id, product_id: p.id, counted_on: $('cnt-date').value || ui.refDate, qty: Number($('cnt-qty').value), note: $('cnt-note').value.trim() };
+        closeModal();
+        await write(sb.from('stock_counts').insert(row), '已儲存盤點');
+      });
+      $('count-list').addEventListener('click', async e => {
+        const btn = e.target.closest('[data-del-count]');
+        if (!btn) return;
+        if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.classList.add('text-rose-600'); showToast('再點一次刪除'); return; }
+        closeModal();
+        await write(sb.from('stock_counts').delete().eq('id', btn.dataset.delCount), '已刪除盤點紀錄');
+      });
+      $('lead-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        closeModal();
+        await write(sb.from('products').update({ lead_days: Number($('lead-days').value) || 0 }).eq('id', p.id), '已更新提醒天數');
+      });
+    }
+
+    // ==========================================
+    // 9. 拍照記一筆
+    // ==========================================
+    function writableMembers() { return db.members.filter(canWrite); }
+
+    function populateScanDropdowns(presetMemberId, presetProductId) {
+      const mSel = $('form-member');
+      const prev = presetMemberId || mSel.value;
+      const ms = writableMembers();
+      mSel.innerHTML = ms.map(m => {
+        const grp = m.stock_group && m.stock_group !== m.name ? `（${m.stock_group}）` : '';
+        return `<option value="${m.id}">${esc(m.name)}${esc(grp)}</option>`;
+      }).join('');
+      if (ms.some(m => m.id === prev)) mSel.value = prev;
+      $('form-channel').innerHTML = CHANNELS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      fillProductSelect(presetProductId);
+      $('category-datalist').innerHTML = [...new Set(db.products.map(p => p.category).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
+      if (!$('form-date').value) $('form-date').value = todayStr();
+      if (presetProductId) { $('form-existing-select').value = presetProductId; onSelectExistingProduct(presetProductId); }
+      updateFormPreview();
+    }
+    function fillProductSelect(keep) {
+      const sel = $('form-existing-select');
+      const cur = keep || sel.value;
+      const m = member($('form-member').value);
+      const key = m ? groupKeyOf(m) : '';
+      const mine = familyBuckets().filter(b => b.groupKey === key).map(b => b.product);
+      const others = db.products.filter(p => !mine.includes(p));
+      const opt = p => `<option value="${esc(p.id)}">${esc(p.brand)}（${pillsOf(p)} 顆）</option>`;
+      sel.innerHTML = `<option value="">＋ 新增全新保健食品</option>` +
+        (mine.length ? `<optgroup label="${esc(m ? (m.stock_group || m.name) : '')} 的品項">${mine.map(opt).join('')}</optgroup>` : '') +
+        (others.length ? `<optgroup label="其他品項">${others.map(opt).join('')}</optgroup>` : '');
+      if (Array.from(sel.options).some(o => o.value === cur)) sel.value = cur;
+    }
+    function onSelectExistingProduct(id) {
+      if (!id) { updateFormPreview(); return; }
+      const p = prod(id);
+      if (!p) return;
+      $('form-brand').value = p.brand;
+      $('form-category').value = p.category || '';
+      if (!$('form-ingredients').value) $('form-ingredients').value = p.ingredient || '';
+      $('form-per-bottle').value = pillsOf(p) || '';
+      $('form-lead-days').value = p.lead_days ?? 7;
+      updateFormPreview();
+    }
+    function currentBucketDaily() {
+      const m = member($('form-member').value);
+      const pid = $('form-existing-select').value;
+      if (!m || !pid) return null;
+      return familyBuckets().find(b => b.groupKey === groupKeyOf(m) && b.productId === pid) || null;
+    }
+    function updateFormPreview() {
+      const price = Number($('form-price').value) || 0;
+      const per = Number($('form-per-bottle').value) || 0;
+      const bottles = Number($('form-bottles').value) || 0;
+      const pills = per * bottles;
+      const unit = pills > 0 && price > 0 ? price / pills : 0;
+      $('form-unit-price-badge').textContent = `單顆 $${unit.toFixed(2)}`;
+
+      const b = currentBucketDaily();
+      const daily = b ? b.daily : 0;
+      $('form-daily').textContent = daily > 0 ? `${num1(daily)} 顆 / 日` : '未排入每日服用';
+      $('form-schedule-hint').textContent = b && b.consumers.length ? `排程：${b.consumers.map(c => c.name).join('、')}` : '要改用量請到「家人排程」';
+
+      const lead = Number($('form-lead-days').value) || 0;
+      const start = $('form-arrived').value || $('form-date').value || todayStr();
+      if (pills > 0 && daily > 0) {
+        const out = addDays(start, Math.floor(pills / daily));
+        $('form-estimate-out').textContent = `這批約 ${Math.floor(pills / daily)} 天（${addDays(out, -lead)} 提醒）`;
+      } else {
+        $('form-estimate-out').textContent = pills > 0 ? '沒有每日用量，無法估算' : '請填顆數與瓶數';
+      }
+
+      const diffEl = $('form-price-diff');
+      diffEl.textContent = '';
+      diffEl.className = 'text-[11px] text-slate-500 mt-0.5';
+      const pid = $('form-existing-select').value;
+      if (pid && unit > 0) {
+        const p = prod(pid);
+        const hist = db.purchases.filter(r => r.product_id === pid && Number(r.paid_unit_price) > 0)
+          .sort((x, y) => (purchaseDate(y) || '').localeCompare(purchaseDate(x) || ''));
+        const old = hist.length ? Number(hist[0].paid_unit_price) / pillsOf(p) : 0;
+        if (old > 0) {
+          const d = unit - old;
+          if (Math.abs(d) < 0.01) diffEl.textContent = '和上次單顆價格一樣';
+          else if (d < 0) { diffEl.textContent = `比上次便宜 $${Math.abs(d).toFixed(2)}/顆`; diffEl.className = 'text-[11px] text-emerald-600 font-semibold mt-0.5'; }
+          else { diffEl.textContent = `比上次貴 $${d.toFixed(2)}/顆`; diffEl.className = 'text-[11px] text-rose-600 font-semibold mt-0.5'; }
+        }
+      }
+    }
+    function clearScan() {
+      $('purchase-form').reset();
+      $('form-date').value = todayStr();
+      $('form-bottles').value = 1;
+      $('ocr-raw-text').value = '';
+      currentPhotoDataUrl = '';
+      $('photo-placeholder').classList.remove('hidden');
+      $('photo-preview-wrap').classList.add('hidden');
+      $('ai-status').classList.add('hidden');
+      updateFormPreview();
+    }
+    async function savePurchase(e) {
+      e.preventDefault();
+      const m = member($('form-member').value);
+      if (!m) { showToast('請先選這筆買給誰'); return; }
+      const brand = $('form-brand').value.trim();
+      const per = Number($('form-per-bottle').value) || 0;
+      const bottles = Number($('form-bottles').value) || 1;
+      const total = Number($('form-price').value) || 0;
+      if (!brand || per <= 0) { showToast('請填品名和每瓶顆數'); return; }
+      const fields = {
+        brand, category: $('form-category').value.trim(), ingredient: $('form-ingredients').value.trim(),
+        qty_per_bottle: per, lead_days: Number($('form-lead-days').value) || 0
+      };
+      let pid = $('form-existing-select').value;
+      if (pid) {
+        const { error } = await sb.from('products').update(fields).eq('id', pid);
+        if (error) { showToast('更新品項失敗：' + error.message); return; }
+      } else {
+        const { data, error } = await sb.from('products').insert({ ...fields, bottle_price: bottles > 0 ? Math.round(total / bottles) : total, owner_rule: '' }).select().single();
+        if (error) { showToast('新增品項失敗：' + error.message); return; }
+        pid = data.id;
+      }
+      const row = {
+        member_id: m.id, product_id: pid, qty: bottles,
+        paid_unit_price: bottles > 0 ? Math.round(total / bottles * 100) / 100 : total,
+        channel: $('form-channel').value, ordered_at: $('form-date').value || null, arrived_at: $('form-arrived').value || null
+      };
+      const ok = await write(sb.from('purchases').insert(row), `已儲存「${brand}」這筆購買`);
+      if (ok) { clearScan(); switchTab('reminders'); }
+    }
+
+    // 照片
+    function compressImage(file, maxDim) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width, h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; } else { w = Math.round(w * maxDim / h); h = maxDim; }
+            }
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            resolve(c.toDataURL('image/jpeg', 0.8));
+          };
+          img.onerror = reject;
+          img.src = ev.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+    function setAiStatus(text, tone) {
+      const el = $('ai-status');
+      el.classList.remove('hidden');
+      el.className = 'rounded-xl border px-3 py-2 text-xs ' + (tone === 'bad' ? 'bg-rose-50 border-rose-200 text-rose-700' : tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-sky-50 border-sky-200 text-sky-800');
+      el.textContent = text;
+    }
+    async function handlePhotoSelected(file) {
+      try {
+        currentPhotoDataUrl = await compressImage(file, 1280);
+        $('photo-placeholder').classList.add('hidden');
+        $('photo-preview-wrap').classList.remove('hidden');
+        $('photo-preview').src = currentPhotoDataUrl;
+      } catch (e) { showToast('無法讀取照片，請換一張'); return; }
+      const key = lsGet('gemini_key');
+      if (!key) { setAiStatus('還沒設定 AI 辨識金鑰（右上角「設定」）。可以先手動填，或貼上瓶身文字。', 'info'); return; }
+      setAiStatus('AI 辨識中…', 'info');
+      try {
+        const r = await aiRecognize(currentPhotoDataUrl, key);
+        if (r.brand) $('form-brand').value = r.brand;
+        if (r.category && !$('form-category').value) $('form-category').value = r.category;
+        if (r.qty_per_bottle) $('form-per-bottle').value = r.qty_per_bottle;
+        if (r.ingredients) $('form-ingredients').value = r.ingredients;
+        const match = matchProduct(r.brand || '', r.qty_per_bottle);
+        if (match) { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
+        updateFormPreview();
+        setAiStatus('已帶入辨識結果' + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。請檢查後填金額。', 'ok');
+      } catch (err) {
+        setAiStatus('AI 辨識失敗：' + err.message + '。可以手動填寫。', 'bad');
+      }
+    }
+    async function aiRecognize(dataUrl, key) {
+      const model = lsGet('gemini_model') || 'gemini-2.5-flash';
+      const prompt = '這是一瓶保健食品的照片。請只回傳 JSON：{"brand":"品牌加品名（保留原文）","category":"主要成分類別（中文，例如 魚油、UC-II、B群、鋅）","qty_per_bottle":每瓶顆數(數字，看不到填 null),"ingredients":"每份主要成分與劑量（中文簡短）"}';
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: dataUrl.split(',')[1] } }] }],
+          generationConfig: { response_mime_type: 'application/json' }
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || ('HTTP ' + res.status));
+      const text = json.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      const obj = JSON.parse(text.replace(/^```json|```$/g, '').trim());
+      return { brand: obj.brand || '', category: obj.category || '', qty_per_bottle: Number(obj.qty_per_bottle) || null, ingredients: obj.ingredients || '' };
+    }
+    function matchProduct(text, qty) {
+      const lower = text.toLowerCase();
+      let best = null, bestHits = 0;
+      db.products.forEach(p => {
+        const tokens = p.brand.toLowerCase().split(/[\s()（）]+/).filter(t => t.length >= 3);
+        const hits = tokens.filter(t => lower.includes(t)).length;
+        const ok = hits >= 2 || (tokens.length === 1 && hits === 1);
+        const bonus = qty && pillsOf(p) === qty ? 1 : 0;
+        if (ok && hits + bonus > bestHits) { best = p; bestHits = hits + bonus; }
+      });
+      return best;
+    }
+    function applyPastedText(text) {
+      if (!text) return;
+      const clean = text.replace(/\r/g, '\n');
+      const qm = clean.match(/(\d{2,4})\s*(?:veggie\s*|soft\s*|liquid\s*)?(?:capsules?|caps?|softgels?|tablets?|tabs?|gummies|顆|粒|錠)/i);
+      if (qm && Number(qm[1]) >= 10 && Number(qm[1]) <= 2000) $('form-per-bottle').value = Number(qm[1]);
+      const doses = clean.match(/[A-Za-z0-9一-龥\-\+\s]{1,20}\d+(?:\.\d+)?\s*(?:mg|mcg|IU|ug|克|毫克|微克)/gi) || [];
+      const uniq = [...new Set(doses.map(s => s.trim().replace(/\s+/g, ' ')))].slice(0, 8);
+      if (uniq.length && !$('form-ingredients').value.trim()) $('form-ingredients').value = uniq.join('、');
+      const match = matchProduct(clean, qm ? Number(qm[1]) : null);
+      if (match) { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
+      updateFormPreview();
+      showToast('已擷取顆數與成分');
+    }
+
+    // ==========================================
+    // 10. 購買資料庫
+    // ==========================================
+    function renderCatalog() {
+      const buckets = familyBuckets();
+      const groups = getGroups();
+      const tabs = [...groups.map(g => ({ key: g.key, label: g.label })), { key: 'ref', label: '比價參考' }, { key: 'all', label: '全部品項' }];
+      if (!tabs.some(t => t.key === ui.catOwner)) ui.catOwner = tabs[0].key;
+      const usedIds = new Set(buckets.map(b => b.productId));
+
+      const rowsFor = key => {
+        if (key === 'all') return db.products.map(p => ({ p, b: null }));
+        if (key === 'ref') return db.products.filter(p => !usedIds.has(p.id)).map(p => ({ p, b: null }));
+        return buckets.filter(b => b.groupKey === key).map(b => ({ p: b.product, b }));
+      };
+      const visible = (key, r) => !ui.hideInactive || key === 'ref' || key === 'all' || !r.b || r.b.status !== 'paused';
+
+      $('catalog-owner-tabs').innerHTML = tabs.map(t => {
+        const cnt = rowsFor(t.key).filter(r => visible(t.key, r)).length;
+        return `<button data-cat-owner="${esc(t.key)}" class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition shrink-0 ${ui.catOwner === t.key ? 'bg-teal-600 text-white border-teal-600' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}">${esc(t.label)} <span class="opacity-80">(${cnt})</span></button>`;
+      }).join('');
+
+      const hideBtn = $('btn-cat-hide-paused');
+      hideBtn.className = 'px-3 py-1.5 rounded-xl border text-xs font-semibold transition ' + (ui.hideInactive ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-slate-50 text-slate-600 border-slate-200');
+      hideBtn.textContent = ui.hideInactive ? '✓ 已隱藏未服用' : '顯示未服用項目';
+      const isList = ui.catView === 'list';
+      $('btn-cat-view-list').className = 'px-2.5 py-1 rounded-lg ' + (isList ? 'font-semibold bg-teal-600 text-white' : 'font-medium text-slate-600');
+      $('btn-cat-view-cards').className = 'px-2.5 py-1 rounded-lg ' + (!isList ? 'font-semibold bg-teal-600 text-white' : 'font-medium text-slate-600');
+
+      const scoped = rowsFor(ui.catOwner).filter(r => visible(ui.catOwner, r));
+      const catSel = $('catalog-cat-filter');
+      const curCat = catSel.value;
+      const cats = [...new Set(scoped.map(r => r.p.category).filter(Boolean))];
+      catSel.innerHTML = `<option value="">全部分類 (${scoped.length})</option>` + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      catSel.value = cats.includes(curCat) ? curCat : '';
+      const q = $('catalog-search').value.trim().toLowerCase();
+      const rows = scoped.filter(r => (!catSel.value || r.p.category === catSel.value) &&
+        (!q || [r.p.brand, r.p.category, r.p.ingredient].some(s => (s || '').toLowerCase().includes(q))));
+
+      renderCostChart();
+      const el = $('catalog-list');
+      if (!rows.length) {
+        el.className = '';
+        el.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">這個條件沒有品項</div>`;
+        return;
+      }
+      el.className = isList ? 'bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden divide-y' : 'grid grid-cols-1 md:grid-cols-2 gap-3';
+      el.innerHTML = rows.map(({ p, b }) => {
+        const hist = db.purchases.filter(r => r.product_id === p.id);
+        const unit = b ? b.unitPrice : (pillsOf(p) ? Number(p.bottle_price) / pillsOf(p) : 0);
+        const lastBottle = b && b.purchases.length ? Number(b.purchases.slice().sort((x, y) => (purchaseDate(y) || '').localeCompare(purchaseDate(x) || ''))[0].paid_unit_price) : Number(p.bottle_price);
+        const owners = [...new Set(familyBuckets().filter(x => x.productId === p.id).map(x => x.groupKey))];
+        const ownerTags = owners.map(k => `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${groupBadge(k)}">${esc(groupLabelOf(k))}</span>`).join('');
+        const paused = b && b.status === 'paused';
+        if (isList) return `
+          <div data-catalog-id="${esc(p.id)}" class="cursor-pointer px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50 transition ${paused ? 'opacity-50' : ''}">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${ownerTags}
+                <span class="text-sm font-bold text-slate-900 truncate">${esc(p.brand)}</span>
+                ${p.category ? `<span class="text-[10px] font-medium text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded">${esc(p.category)}</span>` : ''}
+                ${paused ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">未服用</span>` : ''}
+              </div>
+              <div class="text-[11px] text-slate-500 truncate mt-0.5">${esc(p.ingredient || '尚未填成分備註')}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-sm font-bold text-slate-900">${lastBottle > 0 ? 'NT' + money(lastBottle) : '未設定'}</div>
+              <div class="text-[11px] text-slate-500">${pillsOf(p)} 顆 · ${unit > 0 ? `$${unit.toFixed(1)}/顆` : '—'} · ${hist.length} 筆</div>
+            </div>
+          </div>`;
+        return `
+          <div data-catalog-id="${esc(p.id)}" class="cursor-pointer bg-white hover:border-teal-300 rounded-2xl border border-slate-200 shadow-sm p-4 transition space-y-2 ${paused ? 'opacity-50' : ''}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${ownerTags}
+                  ${p.category ? `<span class="text-[11px] font-medium text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">${esc(p.category)}</span>` : ''}
+                </div>
+                <h3 class="text-sm font-bold text-slate-900 mt-1 truncate">${esc(p.brand)}</h3>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="text-sm font-bold text-slate-900">${lastBottle > 0 ? 'NT' + money(lastBottle) : '未設定'}</div>
+                <div class="text-[11px] text-slate-500">${pillsOf(p)} 顆 · ${unit > 0 ? `$${unit.toFixed(2)}/顆` : '—'}</div>
+              </div>
+            </div>
+            <p class="text-xs text-slate-600 line-clamp-2">${esc(p.ingredient || '尚未填成分備註')}</p>
+            <div class="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-100">
+              <span>購買紀錄：${hist.length} 筆</span>
+              <span class="text-teal-600 font-medium">看歷史與編輯 →</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderCostChart() {
+      const vals = db.members.map((m, i) => ({ name: m.name, color: BAR_COLORS[i % BAR_COLORS.length], val: memberDailyCost(m) }));
+      const max = Math.max(10, ...vals.map(v => v.val));
+      $('cost-chart-bars').innerHTML = vals.length ? vals.map(v => `
+        <div class="flex items-center gap-2 text-xs">
+          <span class="w-12 font-bold text-slate-700 truncate">${esc(v.name)}</span>
+          <div class="flex-1 h-4 bg-slate-200 rounded-full overflow-hidden">
+            <div style="width:${Math.round(v.val / max * 100)}%;background-color:${v.color};height:100%;border-radius:9999px"></div>
+          </div>
+          <span class="w-20 text-right font-semibold text-slate-800">$${num1(v.val)}/日</span>
+        </div>`).join('') : '<div class="text-xs text-slate-400">還沒有成員</div>';
+    }
+
+    function productFormHtml(p) {
+      return `
+        <form id="prod-form" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">品牌 / 品項名稱</label>
+            <input id="pf-brand" type="text" required value="${esc(p ? p.brand : '')}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">成分種類</label>
+              <input id="pf-cat" type="text" value="${esc(p ? p.category : '')}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">每瓶顆數</label>
+              <input id="pf-qty" type="number" min="1" required value="${p ? pillsOf(p) : 60}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">參考瓶價 NT$</label>
+              <input id="pf-price" type="number" min="0" value="${p ? Number(p.bottle_price) : 0}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">提前幾天提醒</label>
+              <input id="pf-lead" type="number" min="0" max="90" value="${p ? (p.lead_days ?? 7) : 7}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">成分備註</label>
+            <textarea id="pf-ing" rows="2" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2">${esc(p ? p.ingredient : '')}</textarea>
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">${p ? '儲存品項資料' : '新增品項'}</button>
+          </div>
+        </form>`;
+    }
+    function readProductForm() {
+      return {
+        brand: $('pf-brand').value.trim(), category: $('pf-cat').value.trim(),
+        qty_per_bottle: Number($('pf-qty').value) || 1, bottle_price: Number($('pf-price').value) || 0,
+        lead_days: Number($('pf-lead').value) || 0, ingredient: $('pf-ing').value.trim()
+      };
+    }
+    function openAddProductModal() {
+      openModal('新增品項', productFormHtml(null) + '<p class="text-[11px] text-slate-500">新增後可在「家人排程」排入服用，或在「拍照記一筆」記購買。</p>');
+      $('prod-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const f = readProductForm();
+        closeModal();
+        await write(sb.from('products').insert({ ...f, owner_rule: '' }), `已新增「${f.brand}」`);
+      });
+    }
+    function openProductModal(pid) {
+      const p = prod(pid);
+      if (!p) return;
+      const hist = db.purchases.filter(r => r.product_id === pid).sort((x, y) => (purchaseDate(y) || '').localeCompare(purchaseDate(x) || ''));
+      const histHtml = hist.length ? `
+        <table class="w-full text-xs">
+          <colgroup><col style="width:24%"><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:16%"><col style="width:14%"></colgroup>
+          <thead><tr class="text-slate-500 text-left"><th class="py-1 font-semibold">日期</th><th class="py-1 font-semibold">對象</th><th class="py-1 font-semibold">通路</th><th class="py-1 font-semibold text-right">金額</th><th class="py-1 font-semibold text-right">單顆</th><th></th></tr></thead>
+          <tbody class="divide-y">${hist.map(r => {
+            const m = member(r.member_id);
+            const d = purchaseDate(r);
+            return `<tr>
+              <td class="py-1.5">${d || '<span class="text-slate-400">未記日期</span>'}${r.arrived_at ? '' : '<div class="text-[10px] text-sky-700">未到貨</div>'}</td>
+              <td class="py-1.5">${esc(m ? m.name : '')}</td>
+              <td class="py-1.5 truncate">${esc(r.channel || '')}</td>
+              <td class="py-1.5 text-right">${money(purchaseTotal(r))}<div class="text-[10px] text-slate-400">${r.qty} 瓶</div></td>
+              <td class="py-1.5 text-right">$${pillsOf(p) ? (Number(r.paid_unit_price) / pillsOf(p)).toFixed(2) : '—'}</td>
+              <td class="py-1.5 text-right">${canWrite(m) ? `${r.arrived_at ? '' : `<button data-arr="${r.id}" class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-semibold">到貨</button>`}<button data-del-pur="${r.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3 h-3"></i></button>` : ''}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>` : '<p class="text-xs text-slate-400">還沒有購買紀錄</p>';
+
+      openModal(p.brand, `
+        ${productFormHtml(p)}
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+          <div class="text-xs font-bold text-slate-700">購買歷史（${hist.length} 筆）</div>
+          <div id="hist-box" class="max-h-64 overflow-y-auto">${histHtml}</div>
+        </div>
+        <div class="flex justify-between items-center gap-2 pt-2 border-t border-slate-100">
+          <button id="btn-modal-restock" class="px-3.5 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold flex items-center gap-1.5"><i data-lucide="camera" class="w-3.5 h-3.5"></i>再買一次</button>
+          <button data-close class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">關閉</button>
+        </div>`);
+      $('prod-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const f = readProductForm();
+        closeModal();
+        await write(sb.from('products').update(f).eq('id', pid), '已更新品項資料');
+      });
+      $('hist-box').addEventListener('click', async e => {
+        const a = e.target.closest('[data-arr]');
+        if (a) { closeModal(); openArriveModal('family', a.dataset.arr); return; }
+        const d = e.target.closest('[data-del-pur]');
+        if (!d) return;
+        if (d.dataset.confirm !== '1') { d.dataset.confirm = '1'; d.classList.add('text-rose-600'); showToast('再點一次刪除這筆購買'); return; }
+        closeModal();
+        await write(sb.from('purchases').delete().eq('id', d.dataset.delPur), '已刪除這筆購買');
+      });
+      $('btn-modal-restock').addEventListener('click', () => {
+        closeModal();
+        goScan(null, pid);
+      });
+    }
+    function goScan(memberId, productId) {
+      clearScan();
+      switchTab('scan');
+      populateScanDropdowns(memberId, productId);
+      lucide.createIcons();
+    }
+
+    // ==========================================
+    // 11. 家人排程
+    // ==========================================
+    function classifySlot(t) {
+      if (!t) return 'noon';
+      if (t.includes('早')) return 'morning';
+      if (t.includes('睡')) return 'bedtime';
+      if (t.includes('晚')) return 'evening';
+      return 'noon';
+    }
+    function timingLabel(s) {
+      if (s.status !== ACTIVE) return s.status || '暫停';
+      if (Number(s.days_per_week) === 1) return '每週 1 次';
+      if (Number(s.days_per_week) === 3) return '一三五';
+      if (Number(s.days_per_week) < 7) return `每週 ${s.days_per_week} 天`;
+      if (s.time_slot.includes('空腹')) return '空腹';
+      if (s.time_slot.includes('前')) return '餐前 30 分';
+      if (s.time_slot.includes('後')) return '飯後';
+      return s.time_slot;
+    }
+    function renderSchedule() {
+      if (!db.members.some(m => m.id === ui.activeMember)) ui.activeMember = db.members[0]?.id || null;
+      $('member-tabs').innerHTML = db.members.map(m => `
+        <button data-member="${m.id}" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition shrink-0 ${m.id === ui.activeMember ? 'bg-teal-600 text-white border-teal-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">
+          ${esc(m.name)} <span class="opacity-80 ml-1">$${num1(memberDailyCost(m))}/日</span>
+        </button>`).join('') || '<span class="text-xs text-slate-400">還沒有成員，請按「管理成員」新增</span>';
+
+      const cur = member(ui.activeMember);
+      const note = $('schedule-shared-note');
+      if (cur) {
+        const g = getGroups().find(x => x.key === groupKeyOf(cur));
+        if (g && g.members.length > 1) {
+          note.classList.remove('hidden');
+          note.querySelector('span').textContent = `${g.members.map(m => m.name).join('、')} 共用「${g.label}」庫存，每日用量合併計算補貨日；花費仍分開算。`;
+        } else note.classList.add('hidden');
+      } else note.classList.add('hidden');
+
+      const list = cur ? db.schedules.filter(s => s.member_id === cur.id) : [];
+      const editable = canWrite(cur);
+      const slots = [
+        { key: 'morning', title: '早上', icon: 'sunrise', head: 'bg-amber-50 text-amber-900 border-amber-100', badge: 'bg-amber-100 text-amber-800' },
+        { key: 'noon', title: '中午', icon: 'sun', head: 'bg-teal-50 text-teal-900 border-teal-100', badge: 'bg-teal-100 text-teal-800' },
+        { key: 'evening', title: '晚上', icon: 'sunset', head: 'bg-indigo-50 text-indigo-900 border-indigo-100', badge: 'bg-indigo-100 text-indigo-800' },
+        { key: 'bedtime', title: '睡前', icon: 'moon', head: 'bg-slate-100 text-slate-900 border-slate-200', badge: 'bg-slate-200 text-slate-800' }
+      ];
+      const buckets = familyBuckets();
+      const unitOf = s => { const b = buckets.find(x => x.groupKey === groupKeyOf(cur) && x.productId === s.product_id); return b ? b.unitPrice : 0; };
+      $('schedule-content').innerHTML = slots.map(slot => {
+        const items = list.filter(s => classifySlot(s.time_slot) === slot.key);
+        const act = items.filter(s => s.status === ACTIVE && Number(s.dose) > 0);
+        const pills = act.reduce((a, s) => a + Number(s.dose), 0);
+        const cost = act.reduce((a, s) => a + unitOf(s) * Number(s.dose) * Number(s.days_per_week) / 7, 0);
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div class="${slot.head} px-3.5 py-2.5 border-b flex items-center justify-between">
+              <div class="flex items-center gap-1.5 font-bold text-sm"><i data-lucide="${slot.icon}" class="w-4 h-4"></i><span>${slot.title}</span></div>
+              <div class="text-[11px] font-semibold">${num1(pills)} 顆 · $${num1(cost)}/日</div>
+            </div>
+            <div class="p-2.5 space-y-2 flex-1">
+              ${items.length === 0 ? '<div class="py-6 text-center text-xs text-slate-400">這個時段沒有安排</div>' : items.map(s => {
+                const p = prod(s.product_id);
+                const on = s.status === ACTIVE;
+                const dc = on ? unitOf(s) * Number(s.dose) * Number(s.days_per_week) / 7 : 0;
+                return `
+                  <div class="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 space-y-1.5 ${on ? '' : 'opacity-50'}">
+                    <div class="flex items-start justify-between gap-1.5">
+                      <div class="text-xs font-bold text-slate-900 leading-snug">${esc(p ? p.brand : s.product_id)}</div>
+                      <span class="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${slot.badge}">${num1(s.dose)} 顆</span>
+                    </div>
+                    <div class="flex items-center justify-between text-[11px] text-slate-500">
+                      <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-medium text-slate-600">${esc(timingLabel(s))}</span>
+                      <span>${unitOf(s) > 0 ? `$${num1(dc)}/日` : '未計價'}</span>
+                    </div>
+                    ${editable ? `
+                    <div class="flex items-center justify-end gap-1 pt-1 border-t border-slate-200/60">
+                      <button data-sch-edit="${s.id}" class="p-1 rounded text-slate-400 hover:text-teal-700 hover:bg-teal-50" title="修改"><i data-lucide="pencil" class="w-3 h-3"></i></button>
+                      <button data-sch-toggle="${s.id}" class="px-2 py-0.5 rounded text-[10px] font-medium border ${on ? 'bg-teal-50 text-teal-700 border-teal-200' : 'bg-white text-slate-600 border-slate-200'}">${on ? '服用中' : '已暫停'}</button>
+                      <button data-sch-del="${s.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50" title="移除"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
+                    </div>` : ''}
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function openScheduleModal(sch) {
+      const cur = member(sch ? sch.member_id : ui.activeMember);
+      if (!cur) { showToast('請先新增成員'); return; }
+      const opts = db.products.map(p => `<option value="${esc(p.id)}" ${sch && sch.product_id === p.id ? 'selected' : ''}>${esc(p.brand)}（${pillsOf(p)} 顆）</option>`).join('');
+      openModal(sch ? `修改「${cur.name}」的服用項目` : `幫「${cur.name}」新增服用項目`, `
+        <form id="sch-form" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">保健食品</label>
+            <select id="sch-product" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2">${opts}</select>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">服用時段</label>
+              <select id="sch-time" class="w-full text-sm border border-slate-200 rounded-xl px-2 py-2">${TIME_SLOTS.map(t => `<option ${sch && sch.time_slot === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">一次幾顆</label>
+              <input id="sch-dose" type="number" step="0.5" min="0.5" value="${sch ? Number(sch.dose) : 1}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">每週幾天</label>
+              <input id="sch-days" type="number" min="1" max="7" value="${sch ? sch.days_per_week : 7}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">${sch ? '儲存' : '加入排程'}</button>
+          </div>
+        </form>`);
+      $('sch-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const row = {
+          member_id: cur.id, product_id: $('sch-product').value, time_slot: $('sch-time').value,
+          dose: Number($('sch-dose').value) || 1, days_per_week: Math.min(7, Math.max(1, Number($('sch-days').value) || 7))
+        };
+        closeModal();
+        if (sch) await write(sb.from('schedules').update(row).eq('id', sch.id), '已更新排程');
+        else await write(sb.from('schedules').insert({ ...row, status: ACTIVE }), '已加入排程');
+      });
+    }
+
+    function openMembersModal() {
+      const mine = db.members.filter(m => m.owner_user === me.id);
+      const shared = db.members.filter(m => m.owner_user !== me.id);
+      const groupNames = [...new Set(mine.map(m => m.stock_group || m.name))];
+      openModal('管理成員與庫存歸屬', `
+        <div class="space-y-2">
+          <div class="text-xs font-bold text-slate-700">我的成員（${mine.length} 位）</div>
+          <div id="member-list" class="space-y-2">${mine.map(m => `
+            <div class="flex items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200">
+              <div><span class="text-sm font-bold text-slate-900">${esc(m.name)}</span><span class="text-[11px] text-slate-500 ml-2">庫存歸屬：${esc(m.stock_group || m.name)}</span></div>
+              <button data-del-member="${m.id}" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold border border-rose-200">刪除</button>
+            </div>`).join('')}</div>
+          ${shared.length ? `<div class="text-[11px] text-slate-500 pt-1">別人分享給你的：${shared.map(m => esc(m.name)).join('、')}</div>` : ''}
+        </div>
+        <form id="add-member-form" class="pt-3 border-t border-slate-100 space-y-2.5">
+          <div class="text-xs font-bold text-slate-700">新增成員</div>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="new-member-name" type="text" required placeholder="成員名稱" class="text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            <select id="new-member-group" class="text-sm border border-slate-200 rounded-xl px-2.5 py-2">
+              <option value="__self__">自己一組庫存</option>
+              ${groupNames.map(g => `<option value="${esc(g)}">共用「${esc(g)}」庫存</option>`).join('')}
+            </select>
+          </div>
+          <button type="submit" class="w-full py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">＋ 新增成員</button>
+        </form>
+        <p class="text-[11px] text-slate-500">代購的親友不用加在這裡，請到「代購」分頁。</p>`);
+      $('member-list').addEventListener('click', async e => {
+        const btn = e.target.closest('[data-del-member]');
+        if (!btn) return;
+        if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.textContent = '確定刪除？排程與購買紀錄會一起刪掉'; return; }
+        closeModal();
+        await write(sb.from('members').delete().eq('id', btn.dataset.delMember), '已刪除成員');
+      });
+      $('add-member-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const name = $('new-member-name').value.trim();
+        if (!name) return;
+        const gv = $('new-member-group').value;
+        closeModal();
+        await write(sb.from('members').insert({ owner_user: me.id, name, stock_group: gv === '__self__' ? name : gv }), `已新增成員「${name}」`);
+      });
+    }
+
+    // ==========================================
+    // 12. 代購
+    // ==========================================
+    function renderProxy() {
+      if (!db.pgroups.some(g => g.id === ui.proxyGroup)) ui.proxyGroup = db.pgroups[0]?.id || null;
+      $('proxy-group-tabs').innerHTML = db.pgroups.length ? db.pgroups.map(g => {
+        const items = db.pitems.filter(i => i.group_id === g.id).map(proxyMetrics);
+        const alert = items.some(x => x.status === 'urgent') ? '<span class="w-2 h-2 rounded-full bg-rose-500 inline-block ml-1"></span>' : (items.some(x => x.status === 'soon') ? '<span class="w-2 h-2 rounded-full bg-amber-500 inline-block ml-1"></span>' : '');
+        return `<button data-pgroup="${g.id}" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition shrink-0 ${g.id === ui.proxyGroup ? 'bg-teal-600 text-white border-teal-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">${esc(g.name)} <span class="opacity-80">(${items.length})</span>${alert}</button>`;
+      }).join('') : '<span class="text-xs text-slate-400">還沒有群組，先按「新增群組」，例如：小阿姨、叔叔、李媽、外婆</span>';
+
+      const g = db.pgroups.find(x => x.id === ui.proxyGroup);
+      const items = g ? db.pitems.filter(i => i.group_id === g.id).map(proxyMetrics) : [];
+      const total = items.reduce((a, x) => a + x.totalAmount, 0);
+      const count = items.reduce((a, x) => a + x.purchases.length, 0);
+      $('proxy-group-summary').innerHTML = g ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+          <div class="text-xs text-slate-600">「<strong class="text-slate-900">${esc(g.name)}</strong>」共 ${items.length} 個品項 · ${count} 筆購買 · 累計 <strong class="text-slate-900">${money(total)}</strong></div>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-pgroup-rename" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100">改名</button>
+            <button id="btn-pgroup-del" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100">刪除群組</button>
+          </div>
+        </div>` : '';
+      if (g) {
+        $('btn-pgroup-rename').addEventListener('click', () => openProxyGroupModal(g));
+        $('btn-pgroup-del').addEventListener('click', async e => {
+          const b = e.currentTarget;
+          if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = '確定刪除？品項與紀錄會一起刪掉'; return; }
+          await write(sb.from('proxy_groups').delete().eq('id', g.id), `已刪除「${g.name}」`);
+        });
+      }
+
+      const el = $('proxy-items');
+      if (!g) { el.innerHTML = ''; return; }
+      if (!items.length) { el.innerHTML = `<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">「${esc(g.name)}」還沒有品項，按右上「新增品項」</div>`; return; }
+      el.innerHTML = items.map(x => {
+        const b = BADGES[x.status];
+        const pct = x.lastCount > 0 && x.remain !== null ? Math.min(100, Math.round(x.remain / x.lastCount * 100)) : 0;
+        const rows = x.purchases.slice().sort((p, q) => (q.bought_on || q.arrival_date || '').localeCompare(p.bought_on || p.arrival_date || ''));
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md border ${b.cls}">${b.text}</span>
+                  <span class="text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">${esc(proxyRateText(x.item))}</span>
+                </div>
+                <h3 class="text-sm font-bold text-slate-900 mt-1 truncate">${esc(x.name)}</h3>
+              </div>
+              <div class="text-right shrink-0">
+                ${x.daysLeft !== null && x.daysLeft !== undefined ? `<div class="text-lg font-bold ${x.status === 'urgent' ? 'text-rose-600' : (x.status === 'soon' ? 'text-amber-600' : 'text-slate-800')}">${daysChip(x)}</div>` : '<div class="text-xs font-medium text-slate-400">—</div>'}
+                <div class="text-[11px] text-slate-500">${x.remain !== null ? `剩 ${num1(x.remain)} ${esc(x.unit)}` : (x.pending.length ? '還沒拿到' : '尚無紀錄')}</div>
+              </div>
+            </div>
+            <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ${b.bar} rounded-full" style="width:${pct}%"></div></div>
+            ${x.runOut ? `<div class="text-[11px] text-slate-500 bg-slate-50 rounded-xl px-3 py-1.5 flex items-center justify-between"><span>建議補貨日：<strong class="text-slate-800">${x.remindDate}</strong></span><span>預計用完：${x.runOut}</span></div>` : ''}
+            <div>
+              <table class="w-full text-xs">
+                <colgroup><col style="width:24%"><col style="width:24%"><col style="width:16%"><col style="width:20%"><col style="width:16%"></colgroup>
+                <thead><tr class="text-slate-500 text-left"><th class="py-1 font-semibold">購買日</th><th class="py-1 font-semibold">拿到日</th><th class="py-1 font-semibold text-right">數量</th><th class="py-1 font-semibold text-right">金額</th><th></th></tr></thead>
+                <tbody class="divide-y">${rows.length ? rows.map(r => `
+                  <tr>
+                    <td class="py-1.5">${r.bought_on || '—'}</td>
+                    <td class="py-1.5">${r.arrival_date || `<button data-parr="${r.id}" class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-semibold">登記拿到</button>`}</td>
+                    <td class="py-1.5 text-right">${num1(r.count)} ${esc(x.unit)}</td>
+                    <td class="py-1.5 text-right">${money(r.amount)}</td>
+                    <td class="py-1.5 text-right"><button data-pdel="${r.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3 h-3"></i></button></td>
+                  </tr>`).join('') : '<tr><td colspan="5" class="py-3 text-center text-slate-400">還沒有購買紀錄</td></tr>'}</tbody>
+              </table>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+              <span class="text-[11px] text-slate-500">累計 <strong class="text-slate-800">${money(x.totalAmount)}</strong></span>
+              <div class="flex items-center gap-1.5">
+                <button data-pbuy="${x.item.id}" class="py-1.5 px-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-semibold flex items-center gap-1"><i data-lucide="plus" class="w-3.5 h-3.5"></i>記一筆</button>
+                <button data-pedit="${x.item.id}" class="py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium flex items-center gap-1"><i data-lucide="pencil" class="w-3.5 h-3.5"></i>編輯</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function openProxyGroupModal(g) {
+      openModal(g ? '群組改名' : '新增代購群組', `
+        <form id="pg-form" class="space-y-3">
+          <input id="pg-name" type="text" required maxlength="20" value="${esc(g ? g.name : '')}" placeholder="例如：小阿姨" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          <div class="flex justify-end gap-2">
+            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
+          </div>
+        </form>`);
+      $('pg-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const name = $('pg-name').value.trim();
+        if (!name) return;
+        closeModal();
+        if (g) await write(sb.from('proxy_groups').update({ name }).eq('id', g.id), '已改名');
+        else {
+          const { data, error } = await sb.from('proxy_groups').insert({ name }).select().single();
+          if (error) { showToast('新增失敗：' + error.message); return; }
+          ui.proxyGroup = data.id;
+          await loadAll(); renderCurrent(); showToast(`已新增「${name}」`);
+        }
+      });
+    }
+
+    function openProxyItemModal(it) {
+      if (!it && !ui.proxyGroup) { showToast('請先新增群組'); return; }
+      const groupOpts = db.pgroups.map(g => `<option value="${g.id}" ${(it ? it.group_id : ui.proxyGroup) === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
+      openModal(it ? `編輯「${it.name}」` : '新增代購品項', `
+        <form id="pi-form" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 mb-1">品項名稱</label>
+              <input id="pi-name" type="text" required value="${esc(it ? it.name : '')}" placeholder="例如：EPA 500 魚油" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">群組</label>
+              <select id="pi-group" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2">${groupOpts}</select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">單位</label>
+              <input id="pi-unit" type="text" list="unit-list" value="${esc(it ? it.unit : '顆')}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+              <datalist id="unit-list"><option value="顆"><option value="個"><option value="盒"><option value="包"></datalist>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">每幾天</label>
+              <input id="pi-every" type="number" min="1" step="1" value="${it ? it.every_days : 1}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">用多少</label>
+              <input id="pi-dose" type="number" min="0" step="0.5" value="${it ? Number(it.dose) : 1}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div class="col-span-2 text-[11px] text-slate-500 -mt-1">例：每天 2 顆 → 每 1 天用 2；感測器 14 天換一個 → 每 14 天用 1</div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">提前幾天提醒</label>
+              <input id="pi-lead" type="number" min="0" max="90" value="${it ? it.lead_days : 7}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div class="pt-2 border-t border-slate-100 space-y-2">
+            <div class="text-xs font-bold text-slate-700">手動盤點（選填）<span class="font-normal text-slate-500">：知道對方現在剩多少時填，從這天起重算</span></div>
+            <div class="grid grid-cols-2 gap-3">
+              <input id="pi-cdate" type="date" value="${it && it.counted_on ? it.counted_on : ''}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+              <input id="pi-cqty" type="number" min="0" step="0.5" value="${it && it.counted_qty !== null ? Number(it.counted_qty) : ''}" placeholder="剩多少" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div class="flex justify-between gap-2 pt-2">
+            ${it ? '<button type="button" id="pi-del" class="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">刪除品項</button>' : '<span></span>'}
+            <div class="flex gap-2">
+              <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+              <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
+            </div>
+          </div>
+        </form>`);
+      $('pi-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const cdate = $('pi-cdate').value, cqty = $('pi-cqty').value;
+        const row = {
+          name: $('pi-name').value.trim(), group_id: $('pi-group').value, unit: $('pi-unit').value.trim() || '顆',
+          every_days: Math.max(1, Number($('pi-every').value) || 1), dose: Number($('pi-dose').value) || 0,
+          lead_days: Number($('pi-lead').value) || 0,
+          counted_on: cdate && cqty !== '' ? cdate : null, counted_qty: cdate && cqty !== '' ? Number(cqty) : null
+        };
+        if (!row.name) return;
+        closeModal();
+        ui.proxyGroup = row.group_id;
+        if (it) await write(sb.from('proxy_items').update(row).eq('id', it.id), '已更新品項');
+        else await write(sb.from('proxy_items').insert(row), `已新增「${row.name}」`);
+      });
+      if (it) $('pi-del').addEventListener('click', async e => {
+        const b = e.currentTarget;
+        if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = '確定刪除？紀錄會一起刪掉'; return; }
+        closeModal();
+        await write(sb.from('proxy_items').delete().eq('id', it.id), '已刪除品項');
+      });
+    }
+
+    function openProxyBuyModal(itemId) {
+      const it = db.pitems.find(i => i.id === itemId);
+      if (!it) return;
+      openModal(`記一筆：${it.name}`, `
+        <form id="pb-form" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">購買日</label>
+              <input id="pb-date" type="date" value="${todayStr()}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">對方拿到日（空白 = 還沒）</label>
+              <input id="pb-arr" type="date" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">數量（${esc(it.unit)}）</label>
+              <input id="pb-count" type="number" min="0.5" step="0.5" required class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">金額 NT$</label>
+              <input id="pb-amount" type="number" min="0" step="1" required class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <div class="col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 mb-1">通路</label>
+              <select id="pb-channel" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2">${CHANNELS.map(c => `<option>${esc(c)}</option>`).join('')}</select>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
+          </div>
+        </form>`);
+      $('pb-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const row = {
+          item_id: it.id, bought_on: $('pb-date').value || null, arrival_date: $('pb-arr').value || null,
+          count: Number($('pb-count').value), amount: Math.round(Number($('pb-amount').value) || 0), channel: $('pb-channel').value
+        };
+        closeModal();
+        await write(sb.from('proxy_purchases').insert(row), '已記錄');
+      });
+    }
+
+    // ==========================================
+    // 13. 統計
+    // ==========================================
+    function renderStats() {
+      const fam = db.purchases.map(r => ({ date: purchaseDate(r), amount: purchaseTotal(r), who: member(r.member_id)?.name || '?' }));
+      const prx = db.ppurchases.map(r => {
+        const it = db.pitems.find(i => i.id === r.item_id);
+        const g = it && db.pgroups.find(x => x.id === it.group_id);
+        return { date: r.bought_on || r.arrival_date, amount: Number(r.amount), who: g ? g.name : '?' };
+      });
+      const years = [...new Set([...fam, ...prx].map(x => x.date ? x.date.slice(0, 4) : null).filter(Boolean))].sort().reverse();
+      if (ui.statsYear !== 'all' && !years.includes(ui.statsYear)) ui.statsYear = 'all';
+      $('stats-year').innerHTML = `<option value="all">全部期間</option>` + years.map(y => `<option value="${y}" ${ui.statsYear === y ? 'selected' : ''}>${y} 年</option>`).join('');
+      const inYear = x => ui.statsYear === 'all' || (x.date && x.date.startsWith(ui.statsYear));
+      const F = fam.filter(inYear), P = prx.filter(inYear);
+      const sum = a => a.reduce((s, x) => s + x.amount, 0);
+      const thisMonth = todayStr().slice(0, 7);
+      const monthSum = a => sum(a.filter(x => x.date && x.date.startsWith(thisMonth)));
+
+      $('stats-kpis').innerHTML = [
+        ['家人購買', sum(F), `${F.length} 筆`],
+        ['代購', sum(P), `${P.length} 筆`],
+        ['本月合計', monthSum(fam) + monthSum(prx), `家人 ${money(monthSum(fam))} · 代購 ${money(monthSum(prx))}`]
+      ].map(([t, v, s]) => `
+        <div class="bg-slate-50 rounded-xl p-3 border border-slate-100">
+          <div class="text-xs text-slate-500">${t}</div>
+          <div class="text-xl font-bold text-slate-900 mt-0.5">${money(v)}</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">${s}</div>
+        </div>`).join('');
+
+      const months = {};
+      const add = (x, k) => { const m = x.date ? x.date.slice(0, 7) : '未記日期'; months[m] = months[m] || { fam: 0, prx: 0 }; months[m][k] += x.amount; };
+      F.forEach(x => add(x, 'fam'));
+      P.forEach(x => add(x, 'prx'));
+      const keys = Object.keys(months).sort((a, b) => a === '未記日期' ? 1 : b === '未記日期' ? -1 : b.localeCompare(a));
+      const max = Math.max(1, ...keys.map(k => months[k].fam + months[k].prx));
+      $('stats-monthly').innerHTML = keys.length ? `
+        <table class="w-full text-xs">
+          <colgroup><col style="width:18%"><col><col style="width:16%"><col style="width:16%"><col style="width:16%"></colgroup>
+          <thead><tr class="text-slate-500 text-left"><th class="py-1.5 font-semibold">月份</th><th></th><th class="py-1.5 font-semibold text-right">家人</th><th class="py-1.5 font-semibold text-right">代購</th><th class="py-1.5 font-semibold text-right">合計</th></tr></thead>
+          <tbody class="divide-y">${keys.map(k => {
+            const v = months[k], t = v.fam + v.prx;
+            return `<tr>
+              <td class="py-1.5 font-semibold text-slate-700">${k}</td>
+              <td class="py-1.5 pr-2"><div class="h-2.5 bg-slate-100 rounded-full overflow-hidden flex"><div style="width:${v.fam / max * 100}%" class="bg-teal-500"></div><div style="width:${v.prx / max * 100}%" class="bg-amber-500"></div></div></td>
+              <td class="py-1.5 text-right">${money(v.fam)}</td>
+              <td class="py-1.5 text-right">${money(v.prx)}</td>
+              <td class="py-1.5 text-right font-bold text-slate-900">${money(t)}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+        <div class="flex items-center gap-3 text-[11px] text-slate-500 pt-1"><span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-teal-500 inline-block"></span>家人</span><span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>代購</span></div>`
+        : '<p class="text-xs text-slate-400">還沒有購買紀錄</p>';
+
+      const byWho = arr => {
+        const m = {};
+        arr.forEach(x => { m[x.who] = m[x.who] || { n: 0, amt: 0 }; m[x.who].n++; m[x.who].amt += x.amount; });
+        return Object.entries(m).sort((a, b) => b[1].amt - a[1].amt);
+      };
+      const whoTable = (rows, label) => rows.length ? `
+        <table class="w-full text-xs">
+          <colgroup><col><col style="width:22%"><col style="width:30%"></colgroup>
+          <thead><tr class="text-slate-500 text-left"><th class="py-1.5 font-semibold">${label}</th><th class="py-1.5 font-semibold text-right">筆數</th><th class="py-1.5 font-semibold text-right">金額</th></tr></thead>
+          <tbody class="divide-y">${rows.map(([w, v]) => `<tr><td class="py-1.5 font-semibold text-slate-700">${esc(w)}</td><td class="py-1.5 text-right">${v.n}</td><td class="py-1.5 text-right font-bold text-slate-900">${money(v.amt)}</td></tr>`).join('')}</tbody>
+        </table>` : '<p class="text-xs text-slate-400">沒有資料</p>';
+      $('stats-members').innerHTML = whoTable(byWho(F), '成員');
+      $('stats-proxy').innerHTML = whoTable(byWho(P), '群組');
+    }
+
+    // ==========================================
+    // 14. 設定
+    // ==========================================
+    function openSettingsModal() {
+      const key = lsGet('gemini_key');
+      openModal('設定', `
+        <div class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2">
+          <span>登入帳號：<strong class="text-slate-900">${esc(me.email)}</strong></span>
+          <button id="btn-logout" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100">登出</button>
+        </div>
+        <form id="ai-form" class="space-y-2 pt-2 border-t border-slate-100">
+          <div class="text-xs font-bold text-slate-700">拍照 AI 辨識（Gemini）</div>
+          <p class="text-[11px] text-slate-500">金鑰只存在這台裝置的瀏覽器，不會存進資料庫。到 Google AI Studio 申請免費金鑰後貼上。換手機要重新貼一次。</p>
+          <input id="ai-key" type="password" value="${esc(key)}" placeholder="貼上 Gemini API 金鑰" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          <input id="ai-model" type="text" value="${esc(lsGet('gemini_model') || 'gemini-2.5-flash')}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          <div class="flex justify-end gap-2">
+            <button type="button" id="ai-clear" class="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">清除金鑰</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
+          </div>
+        </form>
+        <div class="pt-2 border-t border-slate-100 space-y-2">
+          <div class="text-xs font-bold text-slate-700">匯出</div>
+          <button id="btn-export-csv" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i>匯出全部購買紀錄（CSV，含代購）</button>
+        </div>`);
+      $('btn-logout').addEventListener('click', async () => { closeModal(); await sb.auth.signOut(); });
+      $('ai-form').addEventListener('submit', e => {
+        e.preventDefault();
+        lsSet('gemini_key', $('ai-key').value.trim());
+        lsSet('gemini_model', $('ai-model').value.trim());
+        closeModal();
+        showToast('已儲存 AI 辨識設定');
+      });
+      $('ai-clear').addEventListener('click', () => { lsSet('gemini_key', ''); $('ai-key').value = ''; showToast('已清除金鑰'); });
+      $('btn-export-csv').addEventListener('click', exportCsv);
+    }
+    function exportCsv() {
+      const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+      const rows = [['類型', '對象', '品項', '下單/購買日', '到貨/拿到日', '數量', '金額', '通路']];
+      db.purchases.forEach(r => {
+        const p = prod(r.product_id);
+        rows.push(['家人', member(r.member_id)?.name, p?.brand, r.ordered_at, r.arrived_at, `${r.qty} 瓶`, Math.round(purchaseTotal(r)), r.channel]);
+      });
+      db.ppurchases.forEach(r => {
+        const it = db.pitems.find(i => i.id === r.item_id);
+        const g = it && db.pgroups.find(x => x.id === it.group_id);
+        rows.push(['代購', g?.name, it?.name, r.bought_on, r.arrival_date, `${r.count} ${it?.unit || ''}`, r.amount, r.channel]);
+      });
+      const csv = '﻿' + rows.map(r => r.map(q).join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = `保健食品購買紀錄_${todayStr()}.csv`;
+      a.click();
+    }
+
+    // ==========================================
+    // 15. 彈出視窗
+    // ==========================================
+    function openModal(title, html) {
+      $('modal-title').textContent = title;
+      $('modal-body').innerHTML = html;
+      $('modal-backdrop').classList.remove('hidden');
+      $('modal-body').querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeModal));
+      lucide.createIcons();
+    }
+    function closeModal() { $('modal-backdrop').classList.add('hidden'); }
+
+    // ==========================================
+    // 16. 事件
+    // ==========================================
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      $('btn-login').addEventListener('click', () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } }));
+      document.querySelectorAll('[data-nav]').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.nav)));
+      $('btn-settings').addEventListener('click', openSettingsModal);
+      $('modal-close').addEventListener('click', closeModal);
+      $('modal-backdrop').addEventListener('click', e => { if (e.target.id === 'modal-backdrop') closeModal(); });
+
+      // 提醒
+      $('ref-date-input').addEventListener('change', e => { ui.refDate = e.target.value || todayStr(); renderCurrent(); });
+      $('reminder-owner-filters').addEventListener('click', e => { const b = e.target.closest('[data-owner]'); if (b) { ui.remOwner = b.dataset.owner; renderCurrent(); } });
+      $('reminder-filters').addEventListener('click', e => { const b = e.target.closest('[data-filter]'); if (b) { ui.remFilter = b.dataset.filter; renderCurrent(); } });
+      $('btn-rem-view-list').addEventListener('click', () => { ui.remView = 'list'; renderCurrent(); });
+      $('btn-rem-view-cards').addEventListener('click', () => { ui.remView = 'cards'; renderCurrent(); });
+      $('btn-go-scan').addEventListener('click', () => goScan());
+      $('btn-export-all-ics').addEventListener('click', () => {
+        const list = allReminderItems().filter(x => x.status !== 'paused' && x.remindDate);
+        if (!list.length) { showToast('目前沒有可以排提醒的品項'); return; }
+        icsFor(list, `全部補貨提醒_${ui.refDate}.ics`);
+        showToast(`已匯出 ${list.length} 筆提醒`);
+      });
+      $('pending-box').addEventListener('click', e => {
+        const b = e.target.closest('[data-arrive]');
+        if (!b) return;
+        const [kind, id] = b.dataset.arrive.split(':');
+        openArriveModal(kind, id);
+      });
+      $('reminder-list').addEventListener('click', e => {
+        const b = e.target.closest('[data-action]');
+        if (!b) return;
+        const x = findReminder(b.dataset.id);
+        if (!x) return;
+        if (b.dataset.action === 'ics') {
+          if (!x.remindDate) { showToast('沒有每日用量或庫存資料，無法排提醒日'); return; }
+          icsFor([x], `補貨提醒_${x.name.replace(/[^\w一-龥]/g, '_')}.ics`);
+        } else if (b.dataset.action === 'buy') {
+          if (x.kind === 'proxy') openProxyBuyModal(x.item.id);
+          else {
+            const g = getGroups().find(gr => gr.key === x.groupKey);
+            const m = g && (g.members.find(mm => canWrite(mm) && db.schedules.some(s => s.member_id === mm.id && s.product_id === x.productId)) || g.members.find(canWrite));
+            goScan(m ? m.id : null, x.productId);
+          }
+        } else if (b.dataset.action === 'adjust') {
+          if (x.kind === 'proxy') openProxyItemModal(x.item);
+          else openAdjustModal(x);
+        }
+      });
+
+      // 拍照
+      $('camera-input').addEventListener('change', e => { if (e.target.files[0]) handlePhotoSelected(e.target.files[0]); });
+      $('btn-reparse-ocr').addEventListener('click', () => applyPastedText($('ocr-raw-text').value));
+      $('btn-clear-scan').addEventListener('click', clearScan);
+      $('form-member').addEventListener('change', () => { fillProductSelect(); updateFormPreview(); });
+      $('form-existing-select').addEventListener('change', e => onSelectExistingProduct(e.target.value));
+      ['form-price', 'form-per-bottle', 'form-bottles', 'form-lead-days', 'form-date', 'form-arrived'].forEach(id => $(id).addEventListener('input', updateFormPreview));
+      $('purchase-form').addEventListener('submit', savePurchase);
+
+      // 資料庫
+      $('catalog-owner-tabs').addEventListener('click', e => { const b = e.target.closest('[data-cat-owner]'); if (b) { ui.catOwner = b.dataset.catOwner; renderCurrent(); } });
+      $('catalog-search').addEventListener('input', () => renderCurrent());
+      $('catalog-cat-filter').addEventListener('change', () => renderCurrent());
+      $('btn-cat-view-list').addEventListener('click', () => { ui.catView = 'list'; renderCurrent(); });
+      $('btn-cat-view-cards').addEventListener('click', () => { ui.catView = 'cards'; renderCurrent(); });
+      $('btn-cat-hide-paused').addEventListener('click', () => { ui.hideInactive = !ui.hideInactive; renderCurrent(); });
+      $('btn-cat-add').addEventListener('click', openAddProductModal);
+      $('catalog-list').addEventListener('click', e => { const c = e.target.closest('[data-catalog-id]'); if (c) openProductModal(c.dataset.catalogId); });
+
+      // 排程
+      $('member-tabs').addEventListener('click', e => { const b = e.target.closest('[data-member]'); if (b) { ui.activeMember = b.dataset.member; renderCurrent(); } });
+      $('btn-add-schedule').addEventListener('click', () => openScheduleModal(null));
+      $('btn-manage-members').addEventListener('click', openMembersModal);
+      $('schedule-content').addEventListener('click', async e => {
+        const t = e.target.closest('[data-sch-toggle]');
+        if (t) {
+          const s = db.schedules.find(x => x.id === t.dataset.schToggle);
+          if (s) await write(sb.from('schedules').update({ status: s.status === ACTIVE ? '停用' : ACTIVE }).eq('id', s.id));
+          return;
+        }
+        const ed = e.target.closest('[data-sch-edit]');
+        if (ed) { openScheduleModal(db.schedules.find(x => x.id === ed.dataset.schEdit)); return; }
+        const d = e.target.closest('[data-sch-del]');
+        if (d) {
+          if (d.dataset.confirm !== '1') { d.dataset.confirm = '1'; d.classList.add('text-rose-600'); showToast('再點一次移除'); return; }
+          await write(sb.from('schedules').delete().eq('id', d.dataset.schDel), '已從排程移除');
+        }
+      });
+
+      // 代購
+      $('btn-proxy-add-group').addEventListener('click', () => openProxyGroupModal(null));
+      $('btn-proxy-add-item').addEventListener('click', () => openProxyItemModal(null));
+      $('proxy-group-tabs').addEventListener('click', e => { const b = e.target.closest('[data-pgroup]'); if (b) { ui.proxyGroup = b.dataset.pgroup; renderCurrent(); } });
+      $('proxy-items').addEventListener('click', async e => {
+        const buy = e.target.closest('[data-pbuy]');
+        if (buy) { openProxyBuyModal(buy.dataset.pbuy); return; }
+        const ed = e.target.closest('[data-pedit]');
+        if (ed) { openProxyItemModal(db.pitems.find(i => i.id === ed.dataset.pedit)); return; }
+        const arr = e.target.closest('[data-parr]');
+        if (arr) { openArriveModal('proxy', arr.dataset.parr); return; }
+        const del = e.target.closest('[data-pdel]');
+        if (del) {
+          if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.classList.add('text-rose-600'); showToast('再點一次刪除這筆'); return; }
+          await write(sb.from('proxy_purchases').delete().eq('id', del.dataset.pdel), '已刪除');
+        }
+      });
+
+      // 統計
+      $('stats-year').addEventListener('change', e => { ui.statsYear = e.target.value; renderCurrent(); });
+
+      init();
+    });
+  </script>
 </body>
 </html>
