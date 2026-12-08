@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>保健食品管家</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  :root { --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --brand:#0d9488; --warn:#fef3c7; --danger:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; color:var(--ink); background:#f9fafb; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 16px; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1; }
+  h1 { font-size:18px; margin:0; }
+  main { max-width:960px; margin:0 auto; padding:16px; }
+  button { font:inherit; padding:8px 12px; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; }
+  button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button.danger { color:var(--danger); }
+  input, select { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  form { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; }
+  table { width:100%; border-collapse:collapse; background:#fff; margin-top:8px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; font-size:14px; }
+  th { color:var(--muted); font-weight:600; }
+  tr.warn td { background:var(--warn); }
+  .tabs { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; align-items:center; }
+  .members { display:flex; flex-wrap:wrap; gap:8px; }
+  .hint { color:var(--muted); font-size:13px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; margin-top:12px; }
+  h3, h4 { margin:16px 0 4px; }
+  @media (max-width:600px) { th, td { font-size:13px; padding:6px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>保健食品管家</h1>
+  <div id="userbar"></div>
+</header>
+
+<main>
+  <section id="login" class="card" hidden>
+    <p>請使用 Google 帳號登入。每個人只看得到自己和被授權的資料。</p>
+    <button class="primary" onclick="login()">使用 Google 登入</button>
+  </section>
+
+  <section id="app" hidden>
+    <div class="members" id="members"></div>
+    <div id="memberPanel"></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const TIME_SLOTS = ["早上（空腹）", "午餐前30分", "午餐後", "晚餐後", "睡前"];
+const DAY_OPTIONS = [[7, "每天"], [3, "每週 3 天（一三五）"], [1, "每週 1 次"]];
+
+let me = null;
+let members = [];
+let products = [];
+let current = null;
+let schedules = [];
+let purchases = [];
+let tab = "remind";
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const todayStr = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
+const daysBetween = (a, b) => Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000);
+const addDays = (s, n) => { const d = new Date(s + "T00:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
+const money = (n) => "NT$" + Math.round(Number(n) || 0).toLocaleString("zh-TW");
+const prodById = (id) => products.find((p) => p.id === id);
+const dailyUnitsOf = (list) => list.reduce((a, s) => a + Number(s.dose) * s.days_per_week / 7, 0);
+const isOwner = () => current && me && current.owner_user === me.id;
+
+// ---------- 登入 ----------
+async function init() {
+  const { data } = await sb.auth.getSession();
+  me = data.session?.user ?? null;
+  sb.auth.onAuthStateChange((_event, session) => {
+    me = session?.user ?? null;
+    me ? showApp() : showLogin();
+  });
+  me ? showApp() : showLogin();
+}
+function showLogin() {
+  $("#login").hidden = false;
+  $("#app").hidden = true;
+  $("#userbar").innerHTML = "";
+}
+async function login() {
+  await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+}
+async function logout() {
+  await sb.auth.signOut();
+}
+async function showApp() {
+  $("#login").hidden = true;
+  $("#app").hidden = false;
+  $("#userbar").innerHTML = `<span class="hint">${esc(me.email)}</span> <button onclick="logout()">登出</button>`;
+  await loadProducts();
+  await loadMembers();
+}
+
+// ---------- 成員 ----------
+async function loadProducts() {
+  const { data, error } = await sb.from("products").select("*").order("id");
+  if (error) return alert("讀取品項失敗：" + error.message);
+  products = data;
+}
+async function loadMembers() {
+  const { data, error } = await sb.from("members").select("*").order("created_at");
+  if (error) return alert("讀取成員失敗：" + error.message);
+  members = data;
+  const keep = current && members.find((m) => m.id === current.id);
+  current = keep || members[0] || null;
+  renderMembers();
+  current ? await loadMemberData() : renderEmpty();
+}
+function renderMembers() {
+  $("#members").innerHTML = members.map((m) =>
+    `<button class="${current && current.id === m.id ? "on" : ""}" onclick="selectMember('${m.id}')">${esc(m.name)}${m.owner_user === me.id ? "" : "（共用）"}</button>`
+  ).join("") + `<button onclick="addMember()">＋ 新增成員</button>`;
+}
+async function selectMember(id) {
+  current = members.find((m) => m.id === id) || null;
+  renderMembers();
+  current ? await loadMemberData() : renderEmpty();
+}
+function renderEmpty() {
+  $("#memberPanel").innerHTML = `<p class="hint">還沒有成員，請先按「＋ 新增成員」。</p>`;
+}
+async function addMember() {
+  const name = prompt("成員名稱（例如：宇、昱、爸、媽）");
+  if (!name || !name.trim()) return;
+  const { error } = await sb.from("members").insert({ owner_user: me.id, name: name.trim() });
+  if (error) return alert("新增失敗：" + error.message);
+  await loadMembers();
+}
+async function deleteMember() {
+  if (!isOwner()) return alert("只有擁有者可以刪除這位成員。");
+  if (!confirm(`確定刪除「${current.name}」及其所有排程與購買紀錄？此動作無法復原。`)) return;
+  const { error } = await sb.from("members").delete().eq("id", current.id);
+  if (error) return alert("刪除失敗：" + error.message);
+  current = null;
+  await loadMembers();
+}
+
+// ---------- 成員資料 ----------
+async function loadMemberData() {
+  const [s, p] = await Promise.all([
+    sb.from("schedules").select("*").eq("member_id", current.id).order("created_at"),
+    sb.from("purchases").select("*").eq("member_id", current.id).order("created_at", { ascending: false }),
+  ]);
+  if (s.error || p.error) return alert("讀取資料失敗：" + (s.error || p.error).message);
+  schedules = s.data;
+  purchases = p.data;
+  renderMember();
+}
+function setTab(t) {
+  tab = t;
+  renderMember();
+}
+function renderMember() {
+  const tabs = [["remind", "補貨提醒"], ["sched", "服用排程"], ["buy", "購買紀錄"], ["compare", "比價"]];
+  $("#memberPanel").innerHTML = `
+    <div class="tabs">
+      <strong>${esc(current.name)}</strong>
+      ${tabs.map(([k, v]) => `<button class="${tab === k ? "on" : ""}" onclick="setTab('${k}')">${v}</button>`).join("")}
+      ${isOwner() ? `<button class="danger" onclick="deleteMember()">刪除成員</button>` : ""}
+    </div>
+    <div id="tabBody"></div>`;
+  ({ remind: renderRemind, sched: renderSched, buy: renderBuy, compare: renderCompare })[tab]();
+}
+
+// ---------- 服用排程 ----------
+function renderSched() {
+  const rows = schedules.map((s) => {
+    const p = prodById(s.product_id);
+    const dayLabel = s.days_per_week === 7 ? "每天" : `每週 ${s.days_per_week} 天`;
+    return `<tr>
+      <td>${esc(s.time_slot)}</td><td>${esc(p?.brand || s.product_id)}</td>
+      <td>${s.dose}</td><td>${dayLabel}</td><td>${esc(s.status)}</td>
+      <td><button class="danger" onclick="delSchedule('${s.id}')">刪除</button></td></tr>`;
+  }).join("");
+  $("#tabBody").innerHTML = `
+    <h4>新增排程</h4>
+    <form onsubmit="addSchedule(event)">
+      <select name="product" required>${products.map((p) => `<option value="${p.id}">${esc(p.brand)}</option>`).join("")}</select>
+      <select name="time" required>${TIME_SLOTS.map((t) => `<option>${t}</option>`).join("")}</select>
+      <input name="dose" type="number" step="0.5" min="0" value="1" required style="width:80px" title="每次顆數">
+      <select name="days">${DAY_OPTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <button class="primary">新增</button>
+    </form>
+    <table>
+      <tr><th>時段</th><th>品項</th><th>每次顆數</th><th>頻率</th><th>狀態</th><th></th></tr>
+      ${rows || `<tr><td colspan="6" class="hint">還沒有排程</td></tr>`}
+    </table>`;
+}
+async function addSchedule(e) {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const { error } = await sb.from("schedules").insert({
+    member_id: current.id,
+    product_id: f.get("product"),
+    time_slot: f.get("time"),
+    dose: Number(f.get("dose")),
+    days_per_week: Number(f.get("days")),
+    status: "服用中",
+  });
+  if (error) return alert("新增失敗：" + error.message);
+  await loadMemberData();
+}
+async function delSchedule(id) {
+  if (!confirm("刪除這筆排程？")) return;
+  const { error } = await sb.from("schedules").delete().eq("id", id);
+  if (error) return alert("刪除失敗：" + error.message);
+  await loadMemberData();
+}
+
+// ---------- 購買紀錄 ----------
+function renderBuy() {
+  const rows = purchases.map((r) => {
+    const p = prodById(r.product_id);
+    const arrivedCell = r.arrived_at
+      ? esc(r.arrived_at)
+      : `<button onclick="markArrived('${r.id}')">已到貨</button>`;
+    return `<tr>
+      <td>${esc(p?.brand || r.product_id)}</td><td>${money(r.paid_unit_price)}</td><td>${r.qty}</td>
+      <td>${esc(r.channel)}</td><td>${esc(r.ordered_at || "")}</td><td>${arrivedCell}</td>
+      <td><button class="danger" onclick="delPurchase('${r.id}')">刪除</button></td></tr>`;
+  }).join("");
+  $("#tabBody").innerHTML = `
+    <h4>新增購買</h4>
+    <form onsubmit="addPurchase(event)">
+      <select name="product" required>${products.map((p) => `<option value="${p.id}">${esc(p.brand)}</option>`).join("")}</select>
+      <input name="price" type="number" min="0" step="1" placeholder="實付瓶價 NT$" required style="width:140px">
+      <input name="qty" type="number" min="1" value="1" required style="width:80px" title="幾瓶">
+      <select name="channel"><option>iHerb</option><option>蝦皮</option><option>藥局</option><option>其他</option></select>
+      <label class="hint">下單日 <input name="ordered" type="date"></label>
+      <label class="hint">到貨日 <input name="arrived" type="date"></label>
+      <button class="primary">新增</button>
+    </form>
+    <table>
+      <tr><th>品項</th><th>實付瓶價</th><th>瓶數</th><th>通路</th><th>下單日</th><th>到貨</th><th></th></tr>
+      ${rows || `<tr><td colspan="7" class="hint">還沒有購買紀錄</td></tr>`}
+    </table>
+    <p class="hint">金額為實付瓶價（不含運費與關稅）。</p>`;
+}
+async function addPurchase(e) {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const { error } = await sb.from("purchases").insert({
+    member_id: current.id,
+    product_id: f.get("product"),
+    paid_unit_price: Number(f.get("price")),
+    qty: Number(f.get("qty")),
+    channel: f.get("channel"),
+    ordered_at: f.get("ordered") || null,
+    arrived_at: f.get("arrived") || null,
+  });
+  if (error) return alert("新增失敗：" + error.message);
+  await loadMemberData();
+}
+async function markArrived(id) {
+  const d = prompt("到貨日期（YYYY-MM-DD）", todayStr());
+  if (!d) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return alert("日期格式請用 YYYY-MM-DD，例如 2026-12-08");
+  const { error } = await sb.from("purchases").update({ arrived_at: d }).eq("id", id);
+  if (error) return alert("更新失敗：" + error.message);
+  await loadMemberData();
+}
+async function delPurchase(id) {
+  if (!confirm("刪除這筆購買紀錄？")) return;
+  const { error } = await sb.from("purchases").delete().eq("id", id);
+  if (error) return alert("刪除失敗：" + error.message);
+  await loadMemberData();
+}
+
+// ---------- 補貨提醒（估算） ----------
+function calcRemind() {
+  const today = todayStr();
+  const activeByProduct = new Map();
+  for (const s of schedules) {
+    if (s.status !== "服用中") continue;
+    activeByProduct.set(s.product_id, [...(activeByProduct.get(s.product_id) || []), s]);
+  }
+  const out = [];
+  for (const [pid, list] of activeByProduct) {
+    const p = prodById(pid);
+    if (!p) continue;
+    const arrived = purchases.filter((r) => r.product_id === pid && r.arrived_at);
+    if (!arrived.length) {
+      out.push({ p, note: "尚無到貨紀錄，請先在購買紀錄按「已到貨」" });
+      continue;
+    }
+    const dailyUnits = dailyUnitsOf(list);
+    if (dailyUnits <= 0) continue;
+    const totalUnits = arrived.reduce((a, r) => a + r.qty * p.qty_per_bottle, 0);
+    const first = arrived.map((r) => r.arrived_at).sort()[0];
+    const used = dailyUnits * Math.max(0, daysBetween(first, today));
+    const remainUnits = totalUnits - used;
+    const daysLeft = remainUnits / dailyUnits;
+    const runOut = addDays(today, Math.floor(daysLeft));
+    const remindOn = addDays(runOut, -p.lead_days);
+    out.push({ p, remainUnits, daysLeft, runOut, remindOn });
+  }
+  return out.sort((a, b) => (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9));
+}
+function renderRemind() {
+  const rows = calcRemind();
+  const today = todayStr();
+  const body = rows.length
+    ? `<table>
+        <tr><th>品項</th><th>預估剩餘（天）</th><th>預估用完</th><th>建議提醒日</th></tr>
+        ${rows.map((r) => r.note
+          ? `<tr><td>${esc(r.p.brand)}</td><td colspan="3" class="hint">${esc(r.note)}</td></tr>`
+          : `<tr class="${r.remindOn <= today ? "warn" : ""}">
+               <td>${esc(r.p.brand)}</td><td>${Math.floor(r.daysLeft)}</td><td>${r.runOut}</td><td>${r.remindOn}</td></tr>`
+        ).join("")}
+       </table>`
+    : `<p class="hint">目前沒有服用中的品項。</p>`;
+  $("#tabBody").innerHTML = body + `<p class="hint">這是估算值，以到貨日起算、依排程扣除用量。推播提醒尚未接上，目前黃底列代表已到提醒日。</p>`;
+}
+
+// ---------- 比價 ----------
+function renderCompare() {
+  const byProduct = {};
+  for (const r of purchases) (byProduct[r.product_id] ||= []).push(r);
+  const blocks = Object.entries(byProduct).map(([pid, rs]) => {
+    const p = prodById(pid);
+    if (!p) return "";
+    const daily = dailyUnitsOf(schedules.filter((s) => s.product_id === pid && s.status === "服用中"));
+    const rows = rs
+      .map((r) => ({ r, perPill: r.paid_unit_price / p.qty_per_bottle }))
+      .sort((a, b) => a.perPill - b.perPill);
+    return `<h4>${esc(p.brand)}</h4>
+      <table>
+        <tr><th>實付瓶價</th><th>每顆價格</th><th>每月成本（此成員）</th><th>通路</th><th>到貨</th></tr>
+        ${rows.map(({ r, perPill }) => `<tr>
+          <td>${money(r.paid_unit_price)}</td><td>NT$${perPill.toFixed(2)}</td>
+          <td>${daily ? money(perPill * daily * 30) : "—"}</td>
+          <td>${esc(r.channel)}</td><td>${esc(r.arrived_at || "未到貨")}</td></tr>`).join("")}
+      </table>`;
+  });
+  $("#tabBody").innerHTML = blocks.join("") || `<p class="hint">還沒有購買紀錄。</p>`;
+}
+
+init();
+</script>
+</body>
+</html>
