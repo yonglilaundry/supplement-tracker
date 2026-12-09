@@ -805,7 +805,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.8';
+    const APP_VERSION = 'v3.9';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -935,10 +935,25 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return `<span class="av ${size === 'sm' ? 'av-sm' : ''} ${avatarClass(name)}">${esc(avatarText(name))}</span>`;
     }
     function groupBadge(key) { return avatarClass(groupLabelOf(key)); }
+    // 帳號 → 成員：只存信箱的雜湊值，公開的程式碼裡看不到信箱
+    const SELF_BY_HASH = {
+      'bd5fd87844bed796de823636bbb13615843a9317a2b3328b175097befbc0bf36': '宇',
+      '84af53a54fcb8ad6bd094b6073a26335e8232027bb7a4a0a86611bf71e770141': '昱'
+    };
+    let selfName = null;
+    async function resolveSelfName() {
+      selfName = null;
+      try {
+        const email = String(me?.email || '').trim().toLowerCase();
+        if (!email || !crypto?.subtle) return;
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email));
+        const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        selfName = SELF_BY_HASH[hex] || null;
+      } catch (e) {}
+    }
     function selfMember() {
-      const EMAIL_SELF = { 'user1@example.com': '宇', 'user2@example.com': '昱' };
       const ws = db.members.filter(canWrite);
-      const want = EMAIL_SELF[String(me?.email || '').toLowerCase()];
+      const want = selfName;
       if (want) { const hit = ws.find(m => m.name === want) || db.members.find(m => m.name === want); if (hit) return hit; }
       const full = String(me?.user_metadata?.full_name || me?.user_metadata?.name || '');
       return ws.find(m => full && full.includes(m.name)) || null;
@@ -1219,7 +1234,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     async function showApp() {
       $('view-login').classList.add('hidden');
       $('view-loading').classList.remove('hidden');
-      await loadAll();
+      await Promise.all([loadAll(), resolveSelfName()]);
       await autoFixUciiChain();
       $('view-loading').classList.add('hidden');
       ['app', 'btn-settings'].forEach(id => $(id).classList.remove('hidden'));
