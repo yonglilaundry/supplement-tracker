@@ -436,6 +436,12 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 /* 只有頭像的成員按鈕：圓圈本身就是名字 */
 .owner-pill.owner-pill-av { padding: 3px; gap: 0; }
 .owner-pill.owner-pill-av .av { width: 38px; height: 38px; font-size: 14px; }
+
+/* v4.3：App 標誌 */
+.hdr-logo { background: none !important; padding: 0; overflow: hidden; border-radius: 12px !important; }
+.logo-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.login-logo { width: 88px; height: 88px; border-radius: 22px; object-fit: cover; display: block; box-shadow: 0 2px 8px rgba(120,80,40,0.12); }
+.text-rose-600 { color: #e11d48; }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -444,7 +450,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
     <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div id="hdr-avatar" class="av av-lg avc-coral">宇</div>
+        <div id="hdr-avatar" class="av av-lg hdr-logo"><img src="icons/logo.png" alt="保健食品管家" class="logo-img" /></div>
         <div class="min-w-0">
           <h1 id="hdr-hello" class="text-base font-bold text-slate-900 truncate">保健食品管家</h1>
           <p id="hdr-sub" class="text-[11px] text-slate-500 truncate">照顧全家的小藥櫃</p>
@@ -472,18 +478,17 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   <!-- 登入 -->
   <section id="view-login" class="hidden max-w-md mx-auto px-4 pt-16">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-center space-y-4">
-      <div class="w-14 h-14 rounded-2xl bg-teal-600 text-white flex items-center justify-center mx-auto shadow-sm">
-        <i data-lucide="pill" class="w-7 h-7"></i>
-      </div>
+      <img src="icons/logo.png" alt="" class="login-logo mx-auto" />
       <div>
         <h2 class="text-base font-bold text-slate-900">保健食品管家</h2>
-        <p class="text-xs text-slate-500 mt-1">請用 Google 帳號登入，每個人只看得到自己和被授權的資料</p>
+        <p class="text-xs text-slate-500 mt-1">請用 Google 帳號登入，只開放家人使用</p>
       </div>
       <button id="btn-login" class="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm shadow-sm transition">使用 Google 登入</button>
+      <p id="login-msg" class="hidden text-xs text-rose-600 font-semibold leading-relaxed"></p>
     </div>
   </section>
 
-  <section id="view-loading" class="max-w-md mx-auto px-4 pt-16 text-center text-sm text-slate-500">載入中…</section>
+  <section id="view-loading" class="max-w-md mx-auto px-4 pt-16 text-center text-sm text-slate-500"><img src="icons/logo.png" alt="" class="login-logo mx-auto mb-3" />載入中…</section>
 
   <main id="app" class="hidden max-w-5xl mx-auto px-4 pt-4 space-y-5">
 
@@ -827,7 +832,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v4.2';
+    const APP_VERSION = 'v4.3';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1236,7 +1241,27 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       });
       me ? showApp() : showLogin();
     }
+    // 沒登入時標題列顯示 App 標誌，不顯示任何人
+    function setHeaderLogo() {
+      $('hdr-avatar').className = 'av av-lg hdr-logo';
+      $('hdr-avatar').innerHTML = '<img src="icons/logo.png" alt="保健食品管家" class="logo-img" />';
+      $('hdr-hello').textContent = '保健食品管家';
+      $('hdr-sub').textContent = '照顧全家的小藥櫃';
+    }
+    // Google 登入被擋（後台關閉新註冊）時，網址會帶回錯誤
+    function checkLoginError() {
+      const q = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
+      const code = q.get('error_code') || '', desc = q.get('error_description') || '';
+      if (!q.get('error') && !code) return;
+      const msg = code === 'signup_disabled' || /signups? not allowed/i.test(desc)
+        ? '這個網站只開放家人使用，這個 Google 帳號沒有權限。'
+        : '登入沒有成功，請再試一次。';
+      $('login-msg').textContent = msg; $('login-msg').classList.remove('hidden');
+      history.replaceState(null, '', location.pathname);
+    }
     function showLogin() {
+      setHeaderLogo();
+      checkLoginError();
       $('view-loading').classList.add('hidden');
       $('view-login').classList.remove('hidden');
       ['app', 'btn-settings'].forEach(id => $(id).classList.add('hidden'));
