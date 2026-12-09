@@ -414,6 +414,22 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 @media (min-width: 768px) { body { padding-bottom: 2.5rem; } }
 #modal-backdrop { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+
+/* v2.8：新功能用到、原本樣式表沒有的工具類別 */
+.absolute { position: absolute; } .relative { position: relative; }
+.-mx-1 { margin-left: -0.25rem; margin-right: -0.25rem; } .mt-2 { margin-top: 0.5rem; } .pl-4 { padding-left: 1rem; }
+.-right-1\.5 { right: -0.375rem; } .-top-1\.5 { top: -0.375rem; } .bottom-1 { bottom: 0.25rem; } .left-1 { left: 0.25rem; } .right-1 { right: 0.25rem; }
+.h-28 { height: 7rem; } .w-24 { width: 6rem; } .max-w-\[9rem\] { max-width: 9rem; } .min-w-\[320px\] { min-width: 320px; } .max-w-2xl { max-width: 42rem; }
+.align-bottom { vertical-align: bottom; } .border-collapse { border-collapse: collapse; }
+.leading-5 { line-height: 1.25rem; } .leading-relaxed { line-height: 1.625; }
+.list-disc { list-style-type: disc; } .list-none { list-style: none; } summary.list-none::-webkit-details-marker { display: none; }
+.space-y-0\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.125rem; }
+.divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: #F1EBE3; }
+.bg-amber-400 { background-color: #EF9F27; } .bg-slate-700 { background-color: #4A3B30; }
+.bg-amber-50\/60 { background-color: rgba(250, 238, 218, 0.6); } .hover\:bg-amber-50:hover { background-color: #FAEEDA; }
+.border-amber-300 { border-color: #F2C47A; } .border-teal-400 { border-color: #E8835C; }
+.text-amber-700 { color: #854F0B; } .text-amber-800\/80 { color: rgba(99, 56, 6, 0.8); } .text-slate-300 { color: #CFC3B5; }
+.disabled\:opacity-40:disabled { opacity: 0.4; }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -541,9 +557,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             <div id="ai-status" class="hidden rounded-xl border px-3 py-2 text-xs"></div>
             <div id="compare-box" class="hidden rounded-xl border border-slate-200 bg-white p-3 space-y-2"></div>
 
-            <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+            <div id="paste-box" class="hidden rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-700">備用：從瓶身文字自動填表</span>
+                <span class="text-xs font-semibold text-slate-700">AI 讀不到時的備用方法：貼上瓶身文字</span>
                 <button id="btn-reparse-ocr" type="button" class="text-[11px] text-teal-600 font-semibold hover:underline">開始填入</button>
               </div>
               <p class="text-[11px] text-slate-500 leading-relaxed">會抓出「每瓶幾顆」和「每顆含量」（例如 Vitamin D3 25 mcg），自動填到右邊表單。<br>做法：iPhone 相簿打開瓶身照片 → 長按文字 → 拷貝 → 貼到下面 → 按「開始填入」。</p>
@@ -785,7 +801,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.7';
+    const APP_VERSION = 'v2.8';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1794,6 +1810,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       $('photo-placeholder').classList.remove('hidden');
       $('photo-preview-wrap').classList.add('hidden');
       $('ai-status').classList.add('hidden');
+      $('paste-box').classList.add('hidden');
       lastLabel = null; renderCompare();
       updateFormPreview();
     }
@@ -1883,7 +1900,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (d.brand) $('form-brand').value = d.brand;
         if (d.category && !$('form-category').value) $('form-category').value = d.category;
         if (lastLabel.qty_per_bottle) $('form-per-bottle').value = lastLabel.qty_per_bottle;
-        const txt = ings.map(x => [x.name, [x.amount, x.unit].filter(v => v !== null && v !== undefined && v !== '').join(' ')].filter(Boolean).join(' '));
+        const txt = ings.map(x => { const amt = [x.amount, x.unit].filter(v => v !== null && v !== undefined && v !== '').join(' '); return amt ? `${x.name}：${amt}` : x.name; });
         if (txt.length) $('form-ingredients').value = (lastLabel.serving_size > 1 ? `每份 ${lastLabel.serving_size} 顆：` : '') + txt.join('、');
         let match = matchProduct(d.brand || '', lastLabel.qty_per_bottle);
         if (ings.length) {
@@ -1898,7 +1915,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         renderCompare();
         setAiStatus(`已帶入辨識結果（${Math.round((Date.now() - t0) / 1000)} 秒）` + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。下面有成分比對，請檢查後填金額。', 'ok');
       } catch (err) {
-        setAiStatus('AI 辨識失敗：' + err.message + '。可以手動填寫。', 'bad');
+        setAiStatus('AI 辨識失敗：' + err.message + '。可以手動填寫，或用下面的備用方法。', 'bad');
+        $('paste-box').classList.remove('hidden');
       }
     }
     function matchProduct(text, qty) {
@@ -3006,12 +3024,12 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return r.toLocaleString('zh-TW') + ' ' + unit + (unit === 'mcg' && v > 0 ? '' : '');
     }
     function ulLevel(ratio) { return ratio > 1 ? 'over' : ratio >= 0.8 ? 'near' : 'ok'; }
-    function intakeHtml(m, extra) {
+    function intakeHtml(m, extra, noHelp) {
       const r = memberIntake(m, extra);
       const keys = Object.keys(UL).filter(k => r.ul[k]);
       const rows = keys.map(k => {
         const s = r.ul[k], d = UL[k], ratio = s.total / d.max, lv = ulLevel(ratio);
-        const color = lv === 'over' ? 'bg-rose-500' : lv === 'near' ? 'bg-amber-400' : 'bg-emerald-500';
+        const color = lv === 'over' ? '#E24B4A' : lv === 'near' ? '#EF9F27' : '#639922';
         const tag = lv === 'over' ? '<span class="text-rose-600 font-bold">超過上限</span>' : lv === 'near' ? `<span class="text-amber-600 font-bold">${ratio >= 0.999 ? '已達上限' : '接近上限'}</span>` : '';
         const extraVit = k === 'vitD' ? `（${Math.round(s.total * 40).toLocaleString('zh-TW')} IU）` : '';
         return `<div class="py-1.5">
@@ -3019,7 +3037,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             <span class="font-semibold text-slate-800 shrink-0">${d.label}</span>
             <span class="text-slate-600 text-right">${fmtAmt(s.total, d.unit)}${extraVit} / 上限 ${d.max.toLocaleString('zh-TW')} ${d.unit} ${tag}</span>
           </div>
-          <div class="h-1.5 rounded-full bg-slate-100 mt-1 overflow-hidden"><div class="h-full ${color}" style="width:${Math.min(100, Math.round(ratio * 100))}%"></div></div>
+          <div class="h-1.5 rounded-full bg-slate-100 mt-1 overflow-hidden"><div class="h-full" style="background:${color};width:${Math.max(2, Math.min(100, Math.round(ratio * 100)))}%"></div></div>
           <div class="text-[11px] text-slate-400 mt-0.5">${s.parts.map(x => `${esc(x.name)} ${fmtAmt(x.amt, d.unit)}`).join('、')}${s.unknown.length ? `；含量待確認：${s.unknown.map(esc).join('、')}` : ''}${d.note ? '（' + d.note + '）' : ''}</div>
         </div>`;
       }).join('');
@@ -3031,7 +3049,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return `${rows || '<div class="text-xs text-slate-400">目前的產品都還沒有成分資料</div>'}
         ${dupHtml}
         ${r.missing.length ? `<div class="text-[11px] text-slate-400 pt-1">還沒有成分資料：${r.missing.map(esc).join('、')}</div>` : ''}
-        <div class="pt-2">${UNIT_HELP}</div>
+        ${noHelp ? '' : `<div class="pt-2">${UNIT_HELP}</div>`}
         <div class="text-[10px] text-slate-400 pt-1 leading-relaxed">${UL_SOURCE}以有吃的那天計算（例如一週吃三天的 B 群，算吃的那天），不含「偶爾吃」的項目。</div>`;
     }
     function renderIntakeCard() {
@@ -3057,16 +3075,32 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ---------- 新產品成分比對 ----------
     let lastLabel = null;
     function perPill(p, i) { const a = Number(i.amount); return isFinite(a) && i.amount !== null ? a / servingOf(p) : null; }
+    // 主成分：成分名稱對得上「成分種類」的那一項；對不上就用含量最大的
+    function mainKeyOf(p) {
+      const ings = ingOf(p);
+      if (!ings.length) return null;
+      const cat = String(p.category || '').trim();
+      if (cat) {
+        const hit = ings.find(i => { const k = sameKey(i.name); return k && (cat.includes(k) || k.includes(cat)); });
+        if (hit) return sameKey(hit.name);
+        const ck = sameKey(cat);
+        if (ck && ings.some(i => sameKey(i.name) === ck)) return ck;
+      }
+      let best = null, bestMg = -1;
+      ings.forEach(i => { const mg = toMgAmount(i.name, i.amount, i.unit); if (mg !== null && mg > bestMg) { bestMg = mg; best = i; } });
+      return sameKey((best || ings[0]).name);
+    }
     function compareCandidates(label, matchId) {
-      const keys = new Set(ingOf(label).map(i => sameKey(i.name)).filter(Boolean));
-      const scored = db.products.filter(p => ingOf(p).length).map(p => {
-        const ks = ingOf(p).map(i => sameKey(i.name));
-        const main = sameKey(ingOf(p)[0]?.name);
-        let score = ks.filter(k => keys.has(k)).length + (keys.has(main) ? 2 : 0) + (p.id === matchId ? 10 : 0);
-        if (label.category && p.category && (p.category.includes(label.category) || label.category.includes(p.category))) score += 1;
-        return { p, score };
-      }).filter(x => x.score >= 2).sort((a, b) => b.score - a.score);
-      return scored.slice(0, 3).map(x => x.p);
+      const lKeys = new Set(ingOf(label).map(i => sameKey(i.name)).filter(Boolean));
+      const lMain = mainKeyOf(label);
+      const out = db.products.filter(p => ingOf(p).length).map(p => {
+        const pKeys = new Set(ingOf(p).map(i => sameKey(i.name)));
+        const pMain = mainKeyOf(p);
+        const related = p.id === matchId || (lMain && pKeys.has(lMain) && pMain && lKeys.has(pMain));
+        const score = (p.id === matchId ? 10 : 0) + (pMain === lMain ? 3 : 0) + [...pKeys].filter(k => lKeys.has(k)).length;
+        return { p, related, score };
+      }).filter(x => x.related).sort((a, b) => b.score - a.score);
+      return out.slice(0, 3).map(x => x.p);
     }
     function lastUnitPrice(pid) {
       const r = db.purchases.filter(x => x.product_id === pid).sort((a, b) => String(purchaseDate(b) || '').localeCompare(String(purchaseDate(a) || '')))[0];
@@ -3100,7 +3134,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       // 結論
       const notes = [];
       cands.forEach(p => {
-        const tag = `和「${p.brand}」比：`;
+        const tag = p.id === matchId ? '和上次買的同一款比：' : `和「${p.brand}」比：`;
         if (servingOf(p) !== servingOf(L)) notes.push(`${tag}每份顆數不同（新的 ${servingOf(L)} 顆，之前 ${servingOf(p)} 顆），一天要吃幾顆要重新對。`);
         names.forEach(({ k, name }) => {
           const a = ingOf(L).find(x => sameKey(x.name) === k), b = ingOf(p).find(x => sameKey(x.name) === k);
@@ -3151,7 +3185,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         ${UNIT_HELP}
         ${m ? `<div class="pt-2 border-t border-slate-100">
           <div class="text-xs font-bold text-slate-700 mb-1">如果 ${esc(m.name)} 每天吃一份${replaced ? '（取代同一品項，不重複計算）' : ''}</div>
-          <div class="divide-y divide-slate-100">${intakeHtml(m, extra)}</div>
+          <div class="divide-y divide-slate-100">${intakeHtml(m, extra, true)}</div>
         </div>` : ''}`;
     }
 
