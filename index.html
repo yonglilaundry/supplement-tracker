@@ -368,7 +368,7 @@
     .text-lg { font-size: 1.125rem; line-height: 1.75rem; }
     .text-base { font-size: 1rem; line-height: 1.5rem; }
     /* ===== 溫暖居家＋藥盒風 ===== */
-    html, body { overflow-x: hidden; }
+    html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-y: none; }
     body { background: #FBF6EE !important; color: #4A2A12; font-size: 15px; }
     main#app { touch-action: pan-y; }
     .no-scrollbar { touch-action: pan-x pan-y; }
@@ -410,7 +410,7 @@ input[type=date] { -webkit-appearance: none; appearance: none; display: block; w
 input[type=date]::-webkit-date-and-time-value { text-align: left; }
 
 /* iPhone 底部橫條（Home 指示條）留空，避免按鈕被壓到 */
-#mobile-nav { padding-bottom: calc(0.375rem + env(safe-area-inset-bottom)); }
+#mobile-nav { padding-bottom: calc(0.375rem + env(safe-area-inset-bottom)); transform: translateZ(0); -webkit-transform: translateZ(0); will-change: transform; }
 body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 @media (min-width: 768px) { body { padding-bottom: 2.5rem; } }
 #modal-backdrop { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
@@ -805,7 +805,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.5';
+    const APP_VERSION = 'v3.6';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1058,10 +1058,13 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         const b1 = list.find(x => x.groupKey === groupKeyOf(pm) && x.productId === pre.product_id);
         const i2 = list.findIndex(x => x.groupKey === groupKeyOf(m) && x.productId === s.product_id);
         if (!b1 || i2 < 0 || b1 === list[i2]) return;
-        const rate2 = Number(s.dose) * Number(s.days_per_week) / 7;
+        // 同一組（例如爸媽共用）每個人的接續排程都要算進去，不能只算最後一個人
+        const consumers = db.schedules.filter(x => x.follows_id && x.product_id === s.product_id && Number(x.dose) > 0)
+          .map(x => ({ x, mm: member(x.member_id) })).filter(o => o.mm && groupKeyOf(o.mm) === groupKeyOf(m))
+          .map(o => ({ name: o.mm.name, daily: Number(o.x.dose) * Number(o.x.days_per_week) / 7 }));
         const startNum = b1.remain !== null && b1.remain <= 0 ? dayNum(ui.refDate) : (b1.runOut ? dayNum(b1.runOut) : null);
         const b2 = list[i2];
-        list[i2] = { ...b2, ...bucketMetrics(b2, { consumers: [{ name: m.name, daily: rate2 }], consumeFrom: startNum }), chainPrev: b1.key, followSchedule: s };
+        list[i2] = { ...b2, ...bucketMetrics(b2, { consumers, consumeFrom: startNum }), chainPrev: b1.key, followSchedule: s };
         b1.chainNext = list[i2].key;
         b1.exhausted = b1.remain !== null && b1.remain <= 0;
       });
