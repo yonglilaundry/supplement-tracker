@@ -827,7 +827,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v4.0';
+    const APP_VERSION = 'v4.1';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1256,11 +1256,33 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (!error) await loadAll();
       } catch (e) {}
     }
+    // 一次性修正：達摩本草紅色／藍色魚油（依包裝營養標示，每份 4 顆換算成每 1 顆）
+    async function autoFixFishOil() {
+      try {
+        const red = prod('P11'), blue = prod('P12');
+        const fixes = [];
+        if (red && /濃度\s*80%/.test(red.ingredient || '')) fixes.push(['P11', {
+          ingredient: '單顆魚油 300mg：Omega-3 270mg（90%）、EPA 240mg（80%）、DHA 18mg（6%），rTG（依包裝營養標示，每份 4 顆）',
+          serving_size: 1,
+          ingredients_json: [{ name: 'Fish Oil', amount: 300, unit: 'mg' }, { name: 'Omega-3', amount: 270, unit: 'mg' }, { name: 'EPA', amount: 240, unit: 'mg' }, { name: 'DHA', amount: 18, unit: 'mg' }]
+        }]);
+        if (blue && /EPA含量\s*288/.test(blue.ingredient || '')) fixes.push(['P12', {
+          ingredient: '單顆魚油 300mg：Omega-3 276mg（92%）、EPA 144mg（48%）、DHA 108mg（36%），rTG（依包裝營養標示，每份 4 顆）',
+          serving_size: 1,
+          ingredients_json: [{ name: 'Fish Oil', amount: 300, unit: 'mg' }, { name: 'Omega-3', amount: 276, unit: 'mg' }, { name: 'EPA', amount: 144, unit: 'mg' }, { name: 'DHA', amount: 108, unit: 'mg' }]
+        }]);
+        if (!fixes.length) return;
+        let ok = 0;
+        for (const [id, f] of fixes) { const { error } = await sb.from('products').update(f).eq('id', id); if (!error) ok++; }
+        if (ok) await loadAll();
+      } catch (e) {}
+    }
     async function showApp() {
       $('view-login').classList.add('hidden');
       $('view-loading').classList.remove('hidden');
       await Promise.all([loadAll(), resolveSelfName()]);
       await autoFixUciiChain();
+      await autoFixFishOil();
       $('view-loading').classList.add('hidden');
       ['app', 'btn-settings'].forEach(id => $(id).classList.remove('hidden'));
       document.body.classList.remove('logged-out');
