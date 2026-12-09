@@ -617,6 +617,15 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
               </div>
             </div>
             <p class="text-[11px] text-slate-500 -mt-1">到貨日空白 = 還沒到。到貨後在「補貨提醒」按「已到貨」，剩餘量從到貨日開始算。</p>
+            <div id="form-customs-wrap" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+              <div class="text-xs font-bold text-slate-700">報關（海外包裹）</div>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="text-[11px] text-slate-500">報關人<select id="form-cu-who" class="mt-0.5 w-full text-sm bg-white border border-slate-200 rounded-xl px-2 py-1.5"></select></label>
+                <label class="text-[11px] text-slate-500">訂單號（選填）<input id="form-cu-no" class="mt-0.5 w-full text-sm bg-white border border-slate-200 rounded-xl px-2 py-1.5" /></label>
+              </div>
+              <div id="form-cu-warn" class="text-[11px] text-slate-600 leading-relaxed"></div>
+              <p class="text-[10px] text-slate-400">同一張訂單分好幾個品項記，訂單號填一樣（或同一天、同報關人）只會算一次。</p>
+            </div>
 
             <div class="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-3.5 space-y-3">
               <div class="flex items-center justify-between">
@@ -747,6 +756,19 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 
     <!-- 6. 統計 -->
     <section id="view-stats" class="view-section hidden space-y-4 animate-fade-in">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">報關次數</h2>
+            <p class="text-xs text-slate-500">每人每半年 6 次免稅，以進關日計算，點名字看明細</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="customs-half" class="text-sm bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5"></select>
+            <button type="button" id="btn-customs-add" class="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-semibold">＋ 記一筆</button>
+          </div>
+        </div>
+        <div id="stats-customs" class="divide-y divide-slate-100"></div>
+      </div>
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -805,7 +827,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.9';
+    const APP_VERSION = 'v4.0';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -992,6 +1014,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       });
       _bucketCache = null;
       if (errors.length) showToast('有資料表讀取失敗，請確認 SQL 是否都執行過：' + errors[0]);
+      const cu = await sb.from('customs_orders').select('*').order('import_date', { ascending: false });
+      db.customs = cu.error ? [] : (cu.data || []);
+      db.customsReady = !cu.error;
     }
 
     async function write(promise, okMsg) {
@@ -1271,7 +1296,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       ui.refDate = todayStr();
       renderHeader();
       if (t === 'reminders') renderReminders();
-      if (t === 'scan') populateScanDropdowns();
+      if (t === 'scan') { populateScanDropdowns(); refreshFormCustoms(); }
       if (t === 'catalog') renderCatalog();
       if (t === 'schedule') { renderSchedule(); renderIntakeCard(); }
       if (t === 'proxy') renderProxy();
@@ -1772,7 +1797,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const pSel = $('form-payer'), pPrev = pSel.value;
       pSel.innerHTML = '<option value="">吃的人自己付</option>' + ms.map(m => `<option value="${m.id}">${esc(m.name)} 付</option>`).join('');
       if (ms.some(m => m.id === pPrev)) pSel.value = pPrev;
+      const chPrev = $('form-channel').value;
       $('form-channel').innerHTML = CHANNELS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      if (CHANNELS.includes(chPrev)) $('form-channel').value = chPrev;
       fillProductSelect(presetProductId);
       $('category-datalist').innerHTML = [...new Set(db.products.map(p => p.category).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
       if (!$('form-date').value) $('form-date').value = todayStr();
@@ -1880,6 +1907,21 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         }
       }
     }
+    function refreshFormCustoms() {
+      const wrap = $('form-customs-wrap'); if (!wrap) return;
+      const on = db.customsReady && CUSTOMS_CHANNELS.includes($('form-channel').value);
+      wrap.classList.toggle('hidden', !on);
+      if (!on) return;
+      const od = $('form-date').value || todayStr();
+      const imp = $('form-arrived').value || addDays(od, 7);
+      const hk = halfKey(imp), sel = $('form-cu-who');
+      const cur = sel.value && sel.value !== '__new__' ? sel.value : customsDefault(hk);
+      sel.innerHTML = customsOptions(hk, cur);
+      const no = $('form-cu-no').value.trim().replace(/^#/, '');
+      const exist = (db.customs || []).find(x => (no && x.order_no === no) || (!no && !x.order_no && x.ordered_at === od && x.recipient === sel.value));
+      $('form-cu-warn').innerHTML = exist ? `同一張訂單已經記過（${esc(exist.recipient)}，${esc(exist.import_date)}），不會重複計次`
+        : customsWarn(sel.value, imp, Number($('form-price').value) || 0, od);
+    }
     function clearScan() {
       $('purchase-form').reset();
       $('form-date').value = todayStr();
@@ -1893,6 +1935,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       lastLabel = null; renderCompare();
       usageDirty = false; loadUsage();
       updateFormPreview();
+      $('form-cu-who').innerHTML = ''; refreshFormCustoms();
     }
     async function savePurchase(e) {
       e.preventDefault();
@@ -1934,6 +1977,10 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         const sid = $('form-existing-select').value && usageSchedId ? usageSchedId : null;
         const { error: se } = sid ? await sb.from('schedules').update(sch).eq('id', sid) : await sb.from('schedules').insert({ ...sch, member_id: m.id, product_id: pid });
         if (se) showToast('排程沒更新成功：' + se.message);
+      }
+      if (CUSTOMS_CHANNELS.includes(row.channel) && $('form-cu-who').value && $('form-cu-who').value !== '__new__') {
+        await saveCustomsOrder({ recipient: $('form-cu-who').value, channel: row.channel, ordered_at: row.ordered_at, order_no: $('form-cu-no').value.trim().replace(/^#/, '') || null,
+          import_date: row.arrived_at || addDays(row.ordered_at || todayStr(), 7), amount: total });
       }
       const ok = await write(sb.from('purchases').insert(row), `已儲存「${brand}」這筆購買` + (usageDirty ? '，排程也更新了' : ''));
       if (ok) { clearScan(); switchTab('reminders'); await askFollowOn(m.id, pid); }
@@ -2939,6 +2986,148 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 13. 統計
     // ==========================================
+    // ==========================================
+    // 報關次數：每人每半年（1–6 月、7–12 月）6 次免稅，以進關日計算
+    // ==========================================
+    const CUSTOMS_LIMIT = 6, CUSTOMS_FREE_MAX = 2000;
+    const CUSTOMS_CHANNELS = ['iHerb'];
+    function halfKey(d) { return d ? d.slice(0, 4) + (Number(d.slice(5, 7)) <= 6 ? 'H1' : 'H2') : ''; }
+    function halfLabel(k) { return k ? `${k.slice(0, 4)} ${k.endsWith('H1') ? '上半年（1–6 月）' : '下半年（7–12 月）'}` : ''; }
+    function addDays(d, n) { return d ? new Date(dayNum(d) * 864e5 + n * 864e5).toISOString().slice(0, 10) : null; }
+    function customsRecipients() {
+      const base = ['宇', '昱', '爸', '媽'].filter(n => db.members.some(m => m.name === n));
+      (db.customs || []).forEach(o => { if (o.recipient && !base.includes(o.recipient)) base.push(o.recipient); });
+      return base;
+    }
+    function customsCount(name, hk, exceptId) {
+      return (db.customs || []).filter(o => o.recipient === name && halfKey(o.import_date) === hk && o.id !== exceptId).length;
+    }
+    function customsDefault(hk) {
+      const list = customsRecipients();
+      const self = selfMember();
+      if (self && list.includes(self.name) && customsCount(self.name, hk) < CUSTOMS_LIMIT) return self.name;
+      return list.slice().sort((a, b) => customsCount(a, hk) - customsCount(b, hk))[0] || '';
+    }
+    function customsOptions(hk, cur) {
+      return customsRecipients().map(n => { const c = customsCount(n, hk); return `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}（${c}／${CUSTOMS_LIMIT}${c >= CUSTOMS_LIMIT ? ' 已滿' : ''}）</option>`; }).join('')
+        + `<option value="__new__">＋ 其他人…</option>`;
+    }
+    function customsWarn(name, imp, amount, ordered, exceptId) {
+      const w = [];
+      const hk = halfKey(imp);
+      if (name && hk) {
+        const c = customsCount(name, hk, exceptId);
+        if (c >= CUSTOMS_LIMIT) {
+          const alt = customsRecipients().filter(n => customsCount(n, hk) < CUSTOMS_LIMIT);
+          w.push(`<span class="text-rose-600 font-semibold">${esc(name)} 這半年已經 ${c} 次，這張會被課稅${alt.length ? `，建議改用 ${alt.map(esc).join('、')}` : ''}</span>`);
+        } else w.push(`${esc(name)} 這半年第 ${c + 1} 次（還剩 ${CUSTOMS_LIMIT - c - 1} 次）`);
+      }
+      if (amount > CUSTOMS_FREE_MAX) w.push(`<span class="text-amber-700 font-semibold">金額超過 ${money(CUSTOMS_FREE_MAX)}，不管第幾次都要課稅（含運費）</span>`);
+      if (ordered && halfKey(ordered) !== hk) w.push(`下單在${halfKey(ordered).endsWith('H1') ? '上' : '下'}半年，但預計進關日在 ${esc(imp)}，會算在${hk.endsWith('H1') ? '上' : '下'}半年`);
+      return w.join('<br>');
+    }
+    function askNewRecipient(sel, hk) {
+      if (sel.value !== '__new__') return;
+      const n = (prompt('報關人姓名') || '').trim();
+      if (!n) { sel.value = customsDefault(hk); return; }
+      if (!customsRecipients().includes(n)) { db.customs = db.customs || []; db.customs.push({ id: 'tmp', recipient: n, import_date: '1900-01-01' }); }
+      sel.innerHTML = customsOptions(hk, n);
+      db.customs = db.customs.filter(o => o.id !== 'tmp');
+      sel.value = n;
+    }
+    // 存一張海外訂單：有訂單號就用訂單號；沒有就找同通路、同下單日、同報關人的併成一張
+    async function saveCustomsOrder(o) {
+      if (!db.customsReady || !o.recipient) return;
+      const same = (db.customs || []).find(x => (o.order_no && x.order_no === o.order_no)
+        || (!o.order_no && !x.order_no && x.channel === o.channel && x.ordered_at === o.ordered_at && x.recipient === o.recipient && o.ordered_at));
+      if (same) {
+        await sb.from('customs_orders').update({ amount: (Number(same.amount) || 0) + (Number(o.amount) || 0), import_date: o.import_date || same.import_date }).eq('id', same.id);
+      } else {
+        await sb.from('customs_orders').insert(o);
+      }
+    }
+    function renderCustoms() {
+      const box = $('stats-customs'); if (!box) return;
+      if (!db.customsReady) { box.innerHTML = '<p class="text-xs text-slate-400">還沒建立報關資料表，請先在 Supabase 執行 SQL 15。</p>'; return; }
+      const halves = [...new Set([halfKey(todayStr()), ...(db.customs || []).map(o => halfKey(o.import_date))])].filter(Boolean).sort().reverse();
+      if (!ui.customsHalf || !halves.includes(ui.customsHalf)) ui.customsHalf = halfKey(todayStr());
+      const hk = ui.customsHalf;
+      const list = (db.customs || []).filter(o => halfKey(o.import_date) === hk);
+      const names = customsRecipients().filter(n => list.some(o => o.recipient === n) || ['宇', '昱'].includes(n));
+      $('customs-half').innerHTML = halves.map(k => `<option value="${k}" ${k === hk ? 'selected' : ''}>${halfLabel(k)}</option>`).join('');
+      box.innerHTML = names.map(n => {
+        const mine = list.filter(o => o.recipient === n).sort((a, b) => a.import_date.localeCompare(b.import_date));
+        const c = mine.length, full = c >= CUSTOMS_LIMIT;
+        const segs = Array.from({ length: CUSTOMS_LIMIT }, (_, i) => `<span class="flex-1 h-2.5 rounded-full" style="background:${i < c ? (full ? '#e11d48' : '#0d9488') : '#e7ded2'}"></span>`).join('');
+        const over = c > CUSTOMS_LIMIT ? `<span class="text-rose-600">（超過 ${c - CUSTOMS_LIMIT} 次）</span>` : '';
+        return `<details class="py-2" ${ui.customsOpen === n ? 'open' : ''} data-cu-name="${esc(n)}">
+          <summary class="list-none cursor-pointer">
+            <div class="flex items-center gap-2">
+              <span class="av ${avatarClass(n)} shrink-0">${esc(n.slice(0, 2))}</span>
+              <div class="flex-1 min-w-0 flex gap-1">${segs}</div>
+              <span class="w-24 shrink-0 text-right text-xs font-bold ${full ? 'text-rose-600' : 'text-slate-700'}">${c}／${CUSTOMS_LIMIT} ${full ? '已滿' : `剩 ${CUSTOMS_LIMIT - c}`}</span>
+            </div>
+            ${over ? `<div class="text-[11px] text-right pt-0.5">${over}</div>` : ''}
+          </summary>
+          <div class="pt-2">${mine.length ? `<table class="w-full text-xs">
+            <colgroup><col style="width:22%"><col><col style="width:22%"><col style="width:18%"></colgroup>
+            <thead><tr class="text-slate-500 text-left"><th class="py-1 font-semibold">進關日</th><th class="py-1 font-semibold">訂單</th><th class="py-1 font-semibold text-right">金額</th><th class="py-1"></th></tr></thead>
+            <tbody class="divide-y">${mine.map(o => `<tr>
+              <td class="py-1.5">${esc(o.import_date.slice(5).replace('-', '/'))}</td>
+              <td class="py-1.5 truncate">${esc(o.order_no ? '#' + o.order_no : (o.channel || ''))}${o.note ? `<div class="text-[10px] text-slate-400 truncate">${esc(o.note)}</div>` : ''}</td>
+              <td class="py-1.5 text-right ${Number(o.amount) > CUSTOMS_FREE_MAX ? 'text-amber-700 font-semibold' : ''}">${o.amount !== null && o.amount !== undefined ? money(Number(o.amount)) : '—'}</td>
+              <td class="py-1.5 text-right"><button type="button" data-cu-edit="${o.id}" class="text-teal-700 underline">修改</button></td>
+            </tr>`).join('')}</tbody></table>` : '<p class="text-xs text-slate-400">這半年沒有</p>'}</div>
+        </details>`;
+      }).join('') || '<p class="text-xs text-slate-400">這半年還沒有海外訂單</p>';
+      box.querySelectorAll('details[data-cu-name]').forEach(d => d.addEventListener('toggle', () => { if (d.open) ui.customsOpen = d.dataset.cuName; else if (ui.customsOpen === d.dataset.cuName) ui.customsOpen = null; }));
+      box.querySelectorAll('[data-cu-edit]').forEach(b => b.addEventListener('click', () => openCustomsModal((db.customs || []).find(o => o.id === b.dataset.cuEdit))));
+    }
+    function openCustomsModal(o) {
+      const isNew = !o;
+      o = o || { channel: 'iHerb', ordered_at: todayStr(), import_date: addDays(todayStr(), 7), amount: '', order_no: '', note: '' };
+      const hk0 = halfKey(o.import_date);
+      const cur = o.recipient || customsDefault(hk0);
+      openModal(isNew ? '記一筆報關' : '修改報關紀錄', `
+        <div class="space-y-3">
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-[11px] text-slate-500">報關人<select id="cu-who" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">${customsOptions(hk0, cur)}</select></label>
+            <label class="text-[11px] text-slate-500">通路<input id="cu-ch" value="${esc(o.channel || '')}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">下單日<input id="cu-od" type="date" value="${esc(o.ordered_at || '')}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">進關日（約到貨日）<input id="cu-imp" type="date" value="${esc(o.import_date || '')}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">訂單號<input id="cu-no" value="${esc(o.order_no || '')}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">整張實付 NT$<input id="cu-amt" type="number" min="0" value="${o.amount ?? ''}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+          </div>
+          <label class="block text-[11px] text-slate-500">備註<input id="cu-note" value="${esc(o.note || '')}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+          <div id="cu-warn" class="text-[11px] text-slate-600 leading-relaxed"></div>
+          <div class="flex justify-between gap-2 pt-1">
+            ${isNew ? '<span></span>' : '<button type="button" id="cu-del" class="px-4 py-2 rounded-xl border border-rose-200 text-xs font-semibold text-rose-600">刪除</button>'}
+            <div class="flex gap-2">
+              <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+              <button type="button" id="cu-save" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
+            </div>
+          </div>
+        </div>`);
+      const warn = () => { $('cu-warn').innerHTML = customsWarn($('cu-who').value, $('cu-imp').value, Number($('cu-amt').value) || 0, $('cu-od').value, o.id); };
+      $('cu-who').addEventListener('change', e => { askNewRecipient(e.target, halfKey($('cu-imp').value)); warn(); });
+      ['cu-imp', 'cu-amt', 'cu-od'].forEach(id => $(id).addEventListener('input', warn));
+      $('cu-od').addEventListener('change', () => { if (isNew) $('cu-imp').value = addDays($('cu-od').value, 7) || ''; warn(); });
+      warn();
+      $('cu-save').addEventListener('click', async () => {
+        const row = { recipient: $('cu-who').value, channel: $('cu-ch').value.trim() || 'iHerb', ordered_at: $('cu-od').value || null, import_date: $('cu-imp').value,
+          order_no: $('cu-no').value.trim().replace(/^#/, '') || null, amount: $('cu-amt').value === '' ? null : Number($('cu-amt').value), note: $('cu-note').value.trim() || null };
+        if (!row.recipient || row.recipient === '__new__') { showToast('請選報關人'); return; }
+        if (!row.import_date) { showToast('請填進關日'); return; }
+        closeModal();
+        await write(isNew ? sb.from('customs_orders').insert(row) : sb.from('customs_orders').update(row).eq('id', o.id), '報關紀錄已儲存');
+      });
+      if (!isNew) $('cu-del').addEventListener('click', async () => {
+        if (!confirm('刪除這筆報關紀錄？')) return;
+        closeModal();
+        await write(sb.from('customs_orders').delete().eq('id', o.id), '已刪除');
+      });
+    }
+
     function renderStats() {
       // 花費算付款人：paid_by 空白 = 吃的人自己付；看不到付款人（例如昱看宇付的）就不算
       const fam = db.purchases.map(r => {
@@ -3007,6 +3196,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         </table>` : '<p class="text-xs text-slate-400">沒有資料</p>';
       $('stats-members').innerHTML = whoTable(byWho(F), '成員');
       $('stats-proxy').innerHTML = whoTable(byWho(P), '群組');
+      renderCustoms();
     }
 
     // ==========================================
@@ -3850,6 +4040,13 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             <label class="text-[11px] text-slate-500">通路<select id="rc-ch" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">${chOpts(ch)}</select></label>
             <label class="text-[11px] text-slate-500">訂單實付 NT$<input id="rc-total" type="number" min="0" value="${rc.order_total || ''}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
           </div>
+          <div id="rc-cu-wrap" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+            <div class="grid grid-cols-2 gap-2">
+              <label class="text-[11px] text-slate-500">報關人<select id="rc-cu-who" class="mt-0.5 w-full text-sm bg-white border border-slate-200 rounded-lg px-2 py-1.5"></select></label>
+              <label class="text-[11px] text-slate-500">訂單號（選填）<input id="rc-cu-no" value="${esc(rc.order_no || '')}" class="mt-0.5 w-full text-sm bg-white border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            </div>
+            <div id="rc-cu-warn" class="text-[11px] text-slate-600 leading-relaxed"></div>
+          </div>
           <div id="rc-rows" class="space-y-2"></div>
           <div id="rc-sum" class="text-xs text-slate-700"></div>
           <div class="flex justify-end gap-2 pt-1">
@@ -3858,6 +4055,19 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           </div>
         </div>`, true);
       render();
+      const cuRefresh = () => {
+        const on = db.customsReady && CUSTOMS_CHANNELS.includes($('rc-ch').value);
+        $('rc-cu-wrap').classList.toggle('hidden', !on);
+        if (!on) return;
+        const od = $('rc-date').value || todayStr(), imp = $('rc-arr').value || addDays(od, 7), hk = halfKey(imp);
+        const sel = $('rc-cu-who'), cur = sel.value && sel.value !== '__new__' ? sel.value : customsDefault(hk);
+        sel.innerHTML = customsOptions(hk, cur);
+        const amt = Number($('rc-total').value) || rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+        $('rc-cu-warn').innerHTML = customsWarn(sel.value, imp, amt, od);
+      };
+      ['rc-ch', 'rc-date', 'rc-arr', 'rc-total'].forEach(id => $(id).addEventListener('change', cuRefresh));
+      $('rc-cu-who').addEventListener('change', e => { askNewRecipient(e.target, halfKey($('rc-arr').value || addDays($('rc-date').value || todayStr(), 7))); cuRefresh(); });
+      cuRefresh();
       const onEdit = e => {
         const el = e.target.closest('[data-f]'); if (!el) return;
         const r = rows[Number(e.target.closest('.rc-row').dataset.i)];
@@ -3906,6 +4116,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             }
             done++;
           } catch (e) { errs.push(`${r.name}：${e.message}`); }
+        }
+        if (done && CUSTOMS_CHANNELS.includes(chv) && $('rc-cu-who').value && $('rc-cu-who').value !== '__new__') {
+          const amt = Number($('rc-total').value) || rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+          await saveCustomsOrder({ recipient: $('rc-cu-who').value, channel: chv, ordered_at: date, order_no: $('rc-cu-no').value.trim().replace(/^#/, '') || null,
+            import_date: arr || addDays(date || todayStr(), 7), amount: Math.round(amt) });
         }
         closeModal();
         await loadAll(); renderCurrent();
@@ -4091,6 +4306,10 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 
       // 統計
       $('stats-year').addEventListener('change', e => { ui.statsYear = e.target.value; renderCurrent(); });
+      $('customs-half').addEventListener('change', e => { ui.customsHalf = e.target.value; renderCustoms(); });
+      $('btn-customs-add').addEventListener('click', () => openCustomsModal(null));
+      ['form-channel', 'form-date', 'form-arrived', 'form-price', 'form-cu-no'].forEach(id => { $(id).addEventListener('input', refreshFormCustoms); $(id).addEventListener('change', refreshFormCustoms); });
+      $('form-cu-who').addEventListener('change', e => { askNewRecipient(e.target, halfKey($('form-arrived').value || addDays($('form-date').value || todayStr(), 7))); refreshFormCustoms(); });
 
       init();
       checkUpdate();
