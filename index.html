@@ -519,13 +519,13 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         <div id="scan-label-pane" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
           <div class="md:col-span-5 space-y-3">
             <label for="camera-input" class="block cursor-pointer rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/50 hover:bg-teal-50 transition p-5 text-center">
-              <input id="camera-input" type="file" accept="image/*" capture="environment" class="hidden" />
+              <input id="camera-input" type="file" accept="image/*" class="hidden" />
               <div id="photo-placeholder" class="space-y-2">
                 <div class="w-12 h-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center mx-auto shadow-sm">
                   <i data-lucide="camera" class="w-6 h-6"></i>
                 </div>
                 <div class="text-sm font-semibold text-teal-900">點這裡拍照 / 選擇照片</div>
-                <div class="text-xs text-teal-700/80">手機會直接開後鏡頭</div>
+                <div class="text-xs text-teal-700/80">可以拍照，或從相簿選截圖（iHerb 商品頁也可以）</div>
               </div>
               <div id="photo-preview-wrap" class="hidden space-y-2">
                 <img id="photo-preview" src="" alt="瓶身照片預覽" class="max-h-56 mx-auto rounded-xl object-contain border border-slate-200 bg-white" />
@@ -779,7 +779,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.5';
+    const APP_VERSION = 'v2.6';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
