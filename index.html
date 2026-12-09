@@ -832,7 +832,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v4.3';
+    const APP_VERSION = 'v4.4';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1268,10 +1268,33 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       document.body.classList.add('logged-out');
       lucide.createIcons();
     }
+    // 一次性：補上合力他命 EX（リキパワー EX NEO）的成分，庫存維持不計算。確認寫入後移除
+    async function autoFixN17() {
+      try {
+        const p = prod('N17');
+        if (!p || (Array.isArray(p.ingredients_json) && p.ingredients_json.length)) return;
+        const { error } = await sb.from('products').update({
+          brand: '合力他命 EX（リキパワー EX NEO 300 錠）',
+          ingredient: '每 1 顆：B1（呋喃硫胺）33.3mg、B6 33.3mg、B12 500µg、E 33.3mg、菸鹼醯胺 20mg、泛酸 10mg、γ-穀維素 3.3mg（標示 3 錠為一日最大量）',
+          serving_size: 1,
+          ingredients_json: [
+            { name: 'Vitamin B1 (Fursultiamine)', amount: 33.3, unit: 'mg' },
+            { name: 'Vitamin B6 (Pyridoxine HCl)', amount: 33.3, unit: 'mg' },
+            { name: 'Vitamin B12 (Cyanocobalamin)', amount: 500, unit: 'mcg' },
+            { name: 'Vitamin E (dl-α-Tocopheryl Succinate)', amount: 33.3, unit: 'mg' },
+            { name: 'Niacinamide', amount: 20, unit: 'mg' },
+            { name: 'Pantothenic Acid', amount: 10, unit: 'mg' },
+            { name: 'Gamma Oryzanol', amount: 3.3, unit: 'mg' }
+          ]
+        }).eq('id', 'N17');
+        if (!error) await loadAll();
+      } catch (e) {}
+    }
     async function showApp() {
       $('view-login').classList.add('hidden');
       $('view-loading').classList.remove('hidden');
       await Promise.all([loadAll(), resolveSelfName()]);
+      await autoFixN17();
       $('view-loading').classList.add('hidden');
       ['app', 'btn-settings'].forEach(id => $(id).classList.remove('hidden'));
       document.body.classList.remove('logged-out');
@@ -3517,7 +3540,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const res = { ul: {}, same: {}, missing: [] };
       if (!m) return res;
       const byProd = {};
-      db.schedules.filter(s => s.member_id === m.id && isEffectiveActive(s) && s.status !== '偶爾吃')
+      // 「不計算庫存」只是不追蹤剩幾顆，還是每天在吃，攝取量要算進去
+      db.schedules.filter(s => s.member_id === m.id && (isEffectiveActive(s) || s.status === '不計算庫存') && s.status !== '偶爾吃')
         .forEach(s => { byProd[s.product_id] = (byProd[s.product_id] || 0) + (Number(s.dose) || 0); });
       const items = Object.entries(byProd).map(([pid, dose]) => ({ p: prod(pid), dose })).filter(x => x.p);
       if (extra) items.push(extra);
