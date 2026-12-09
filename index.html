@@ -805,7 +805,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.4';
+    const APP_VERSION = 'v3.5';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -2997,7 +2997,17 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       btn.className = 'py-2.5 px-3 rounded-xl text-xs font-semibold ' + (sub ? 'bg-slate-50 border border-slate-200 text-slate-700' : 'bg-teal-600 text-white');
       tb.disabled = !sub;
     }
+    // 按鈕等待中：變灰、換字，避免以為沒按到或重複按
+    function pushBusy(on, label) {
+      const btn = $('btn-push-toggle'), tb = $('btn-push-test');
+      [btn, tb].forEach(b => { if (!b) return; b.disabled = on; b.style.opacity = on ? '0.5' : ''; });
+      if (on && label) { const b = label.btn; b.dataset.txt = b.textContent; b.textContent = label.text; }
+      if (!on) [btn, tb].forEach(b => { if (b && b.dataset.txt) { b.textContent = b.dataset.txt; delete b.dataset.txt; } });
+    }
     async function togglePush() {
+      const btn = $('btn-push-toggle');
+      if (btn.disabled) return;
+      pushBusy(true, { btn, text: btn.textContent === '關閉通知' ? '關閉中…' : '開啟中…' });
       try {
         const sub = await currentPushSub();
         if (sub) {
@@ -3007,7 +3017,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           showToast('這支手機的通知已關閉');
         } else {
           const perm = await Notification.requestPermission();
-          if (perm !== 'granted') { showToast('沒有允許通知'); refreshPushUi(); return; }
+          if (perm !== 'granted') { showToast('沒有允許通知'); return; }
           const reg = await navigator.serviceWorker.register('sw.js');
           await navigator.serviceWorker.ready;
           const ns = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
@@ -3019,15 +3029,23 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           showToast('通知已開啟，可以按「傳一則測試通知」試試');
         }
       } catch (e) { showToast('通知設定失敗：' + (e.message || e)); }
-      refreshPushUi();
+      finally { pushBusy(false); refreshPushUi(); }
     }
     async function testPush() {
-      const { data, error } = await sb.functions.invoke('daily-push', { body: { test: true } });
-      if (error) {
-        let msg = ''; try { msg = (await error.context.json()).error || ''; } catch (e) {}
-        showToast('測試失敗：' + (msg || error.message)); return;
-      }
-      showToast(data && data.sent ? '已送出，幾秒內會收到' : '沒有送出，請重開通知再試');
+      const tb = $('btn-push-test');
+      if (tb.disabled) return;
+      pushBusy(true, { btn: tb, text: '傳送中…' });
+      try {
+        const { data, error } = await sb.functions.invoke('daily-push', { body: { test: true } });
+        if (error) {
+          let msg = ''; try { msg = (await error.context.json()).error || ''; } catch (e) {}
+          showToast('測試失敗：' + (msg || error.message));
+        } else {
+          showToast(data && data.sent ? '已送出，幾秒內會收到' : '沒有送出，請重開通知再試');
+        }
+      } catch (e) { showToast('測試失敗：' + (e.message || e)); }
+      pushBusy(false);
+      refreshPushUi();
     }
     // 把「每個品項哪天吃完」寫到後端，每天 12:30 由後端比對後送通知
     async function syncReminderPlan() {
