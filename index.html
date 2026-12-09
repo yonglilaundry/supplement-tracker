@@ -801,7 +801,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.8';
+    const APP_VERSION = 'v2.9';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1900,7 +1900,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (d.brand) $('form-brand').value = d.brand;
         if (d.category && !$('form-category').value) $('form-category').value = d.category;
         if (lastLabel.qty_per_bottle) $('form-per-bottle').value = lastLabel.qty_per_bottle;
-        const txt = ings.map(x => { const amt = [x.amount, x.unit].filter(v => v !== null && v !== undefined && v !== '').join(' '); return amt ? `${x.name}：${amt}` : x.name; });
+        const txt = ings.map(x => { const amt = [x.amount, x.unit].filter(v => v !== null && v !== undefined && v !== '').join(' '); const zh = zhName(x); const nm = zh ? `${x.name}（${zh}）` : x.name; return amt ? `${nm}：${amt}` : nm; });
         if (txt.length) $('form-ingredients').value = (lastLabel.serving_size > 1 ? `每份 ${lastLabel.serving_size} 顆：` : '') + txt.join('、');
         let match = matchProduct(d.brand || '', lastLabel.qty_per_bottle);
         if (ings.length) {
@@ -2920,6 +2920,33 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       ['茶胺酸', /theanine|茶胺酸/i], ['維生素 B12', /b12|cobalamin/i], ['維生素 B1', /vitamin\s*b1\b|\bb1\b|thiamin/i], ['銅', /copper|銅/i],
       ['葡萄糖胺', /glucosamine|葡萄糖胺/i], ['軟骨素', /chondroitin|軟骨素/i], ['蛋殼膜', /eggshell|蛋殼膜/i], ['益生菌', /lactobacillus|bifido|cfu|益生菌|乳酸桿菌/i]
     ];
+    // 成分中文對照（越特定的放越前面）
+    const ZH_RULES = [
+      [/acid\s*stable\s*protease/i, '耐酸蛋白酶'], [/betaine/i, '鹽酸甜菜鹼'], [/ox\s*bile/i, '牛膽萃取物'], [/papaya\s*fruit/i, '木瓜果粉'],
+      [/enzyme\s*blend/i, '綜合酵素'], [/pancreatin/i, '胰酵素'], [/amylase/i, '澱粉酶'], [/lipase/i, '脂肪酶'], [/protease/i, '蛋白酶'],
+      [/bromelain|bromelian/i, '鳳梨酵素'], [/papain/i, '木瓜酵素'], [/cellulase/i, '纖維素酶'], [/glutamine/i, '麩醯胺酸'],
+      [/lipoic|lipotic/i, 'α-硫辛酸'], [/lutein/i, '葉黃素'], [/zeaxanthin/i, '玉米黃素'], [/astaxanthin/i, '蝦青素'],
+      [/collagen/i, '水解膠原蛋白'], [/uc-?ii|ucii|undenatured/i, '非變性二型膠原蛋白'], [/aquamin|seaweed/i, '海藻礦物'],
+      [/hyaluron/i, '玻尿酸'], [/proline/i, '脯胺酸'], [/grape\s*seed/i, '葡萄籽萃取'], [/\bmsm\b|methylsulfonyl/i, 'MSM 甲基硫醯基甲烷'],
+      [/glutathione|\bgsh\b/i, '穀胱甘肽'], [/pqq|pyrroloquinoline/i, '吡咯喹啉醌'], [/ubiquinol/i, '還原型輔酶 Q10'], [/q10|coenzyme|ubiquinone|ubidecarenone/i, '輔酶 Q10'],
+      [/\bepa\b|eicosapent/i, 'EPA 二十碳五烯酸'], [/\bdha\b|docosahex/i, 'DHA 二十二碳六烯酸'], [/omega-?3/i, 'Omega-3 脂肪酸'], [/fish\s*oil/i, '魚油'],
+      [/phosphatidylserine/i, '磷脂醯絲胺酸'], [/theanine/i, 'L-茶胺酸'], [/saw\s*palmetto/i, '鋸棕櫚'], [/green\s*tea/i, '綠茶萃取'],
+      [/pumpkin/i, '南瓜籽'], [/nettle/i, '蕁麻根'], [/ginger/i, '薑'], [/rosemary/i, '迷迭香'], [/lactobacillus|rhamnosus/i, '鼠李糖乳酸桿菌'],
+      [/scfos|fructooligo/i, '短鏈果寡糖'], [/cinnamon/i, '肉桂'], [/saffron/i, '番紅花'], [/ginkgo/i, '銀杏'], [/arginine/i, '精胺酸'],
+      [/rye\s*pollen/i, '黑麥花粉'], [/tomato/i, '番茄萃取'], [/rutin/i, '芸香素'], [/diosgenin/i, '薯蕷皂素'], [/glucosamine/i, '葡萄糖胺'],
+      [/chondroitin/i, '軟骨素'], [/eggshell/i, '蛋殼膜'], [/biotin/i, '生物素'], [/pantothen/i, '泛酸'],
+      [/b12|cobalamin/i, '維生素 B12'], [/vitamin\s*b1\b|\bb1\b|thiamin/i, '維生素 B1'], [/b6|pyridox/i, '維生素 B6'], [/niacin|nicotin|\bb3\b/i, '維生素 B3（菸鹼素）'],
+      [/folate|folic|methylfolate/i, '葉酸'], [/vitamin\s*d|cholecalciferol|\bd3\b/i, '維生素 D'], [/vitamin\s*a\b|retinol/i, '維生素 A'],
+      [/vitamin\s*e\b|tocopher/i, '維生素 E'], [/vitamin\s*c\b|ascorb/i, '維生素 C'], [/k2|menaquinone/i, '維生素 K2'],
+      [/calcium/i, '鈣'], [/magnesium/i, '鎂'], [/zinc/i, '鋅'], [/copper/i, '銅'], [/selenium/i, '硒'], [/boron/i, '硼'],
+      [/\biron\b/i, '鐵'], [/iodine/i, '碘'], [/sodium/i, '鈉']
+    ];
+    function zhName(i) {
+      const n = String(i?.name || '');
+      if (/[\u4e00-\u9fff]/.test(n.replace(/\(.*?\)|（.*?）/g, ''))) return '';  // 名稱本身就是中文
+      for (const [re, zh] of ZH_RULES) if (re.test(n)) return zh;
+      return i?.zh || '';
+    }
     function nutrientKey(name) {
       const n = String(name || '');
       for (const [k, re] of NUTRIENT_RULES) if (re.test(n)) return k;
@@ -3115,9 +3142,20 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const matchId = $('form-existing-select').value || null;
       const cands = compareCandidates(L, matchId);
       const names = [];
-      const disp = (k, name) => (nutrientKey(name) || SAME_RULES.some(([x]) => x === k)) ? k : String(name).replace(/\(.*?\)|（.*?）/g, '').trim();
-      ingOf(L).forEach(i => { const k = sameKey(i.name); if (k && !names.some(n => n.k === k)) names.push({ k, name: disp(k, i.name) }); });
-      cands.forEach(p => ingOf(p).forEach(i => { const k = sameKey(i.name); if (k && !names.some(n => n.k === k)) names.push({ k, name: disp(k, i.name) }); }));
+      const enOf = i => String(i.name).replace(/\(.*?\)|（.*?）/g, '').trim() || i.name;
+      const addName = i => { const k = sameKey(i.name); if (k && !names.some(n => n.k === k)) names.push({ k, name: enOf(i), zh: zhName(i) }); };
+      ingOf(L).forEach(addName);
+      cands.forEach(p => ingOf(p).forEach(addName));
+      // 同一款但這次讀到的數字不一樣 → 標紅
+      const valOf = (p, k) => { const i = ingOf(p).find(x => sameKey(x.name) === k); if (!i || i.amount == null) return null; const mg = toMgAmount(i.name, i.amount, i.unit); return mg !== null ? mg : Number(i.amount) + '|' + String(i.unit || '').toLowerCase(); };
+      const same = matchId ? cands.find(p => p.id === matchId) : null;
+      const diffKeys = new Set();
+      if (same) names.forEach(({ k }) => {
+        const a = valOf(L, k), b = valOf(same, k);
+        if (a === null || b === null) return;
+        const differ = typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) / Math.max(a, b) > 0.01 : a !== b;
+        if (differ) diffKeys.add(k);
+      });
       const cell = (p, k) => {
         const i = ingOf(p).find(x => sameKey(x.name) === k);
         if (!i) return '<span class="text-slate-300">—</span>';
@@ -3143,7 +3181,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             if (ma !== null && mb !== null && mb > 0) {
               const pa = ma / servingOf(L), pb = mb / servingOf(p);
               if (Math.abs(pa - pb) / pb > 0.15) notes.push(`${tag}每顆 ${name} ${pa > pb ? '比較多' : '比較少'}（${niceMass(pa, a.name)} vs ${niceMass(pb, b.name)}）。`);
-              else if (servingOf(p) !== servingOf(L) || ma !== mb) notes.push(`${tag}每顆 ${name} 差不多（${niceMass(pa, a.name)}）。`);
+              else if (p.id !== matchId && (servingOf(p) !== servingOf(L) || ma !== mb)) notes.push(`${tag}每顆 ${name} 差不多（${niceMass(pa, a.name)}）。`);
             }
           }
         });
@@ -3159,6 +3197,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (newUnit && up) notes.push(`${tag}單顆 ${newUnit < up ? '比較便宜' : '比較貴'}（$${newUnit.toFixed(1)} vs $${up.toFixed(1)}）。`);
       });
       if (!cands.length) notes.push('之前沒有買過含類似成分的產品。');
+      if (diffKeys.size) notes.unshift(`紅字：這次讀到的和之前記錄的不一樣（${names.filter(n => diffKeys.has(n.k)).map(n => n.name).join('、')}），請看一下標示，可能是 AI 看錯，也可能是配方改了。之前的紀錄不會被蓋掉。`);
       // 給誰吃：上限與重複
       const m = member($('form-member').value);
       const fake = { ...L, id: '__new', brand: L.brand || '新產品' };
@@ -3176,7 +3215,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             <tbody class="divide-y divide-slate-100">
               <tr><td class="py-1 px-1 text-slate-500">每份幾顆</td>${cols.map(c => `<td class="py-1 px-1">${servingOf(c.p)}</td>`).join('')}</tr>
               <tr><td class="py-1 px-1 text-slate-500">每瓶顆數</td>${cols.map(c => `<td class="py-1 px-1">${(c.p === L ? newPills : pillsOf(c.p)) || '—'}</td>`).join('')}</tr>
-              ${names.map(({ k, name }) => `<tr><td class="py-1 px-1 text-slate-700">${esc(name)}</td>${cols.map(c => `<td class="py-1 px-1">${cell(c.p, k)}</td>`).join('')}</tr>`).join('')}
+              ${names.map(({ k, name, zh }) => `<tr><td class="py-1 px-1 text-slate-700">${esc(name)}${zh ? `<div class="text-[10px] text-slate-400 leading-tight">${esc(zh)}</div>` : ''}</td>${cols.map(c => `<td class="py-1 px-1 ${c.p === L && diffKeys.has(k) ? 'text-rose-600 font-bold' : ''}">${cell(c.p, k)}</td>`).join('')}</tr>`).join('')}
               <tr><td class="py-1 px-1 text-slate-500">單顆價格</td>${cols.map(c => `<td class="py-1 px-1">${c.unit ? '$' + c.unit.toFixed(1) : '—'}</td>`).join('')}</tr>
             </tbody>
           </table>
