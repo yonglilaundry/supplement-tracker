@@ -431,6 +431,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 .text-amber-700 { color: #854F0B; } .text-amber-800\/80 { color: rgba(99, 56, 6, 0.8); } .text-slate-300 { color: #CFC3B5; }
 .disabled\:opacity-40:disabled { opacity: 0.4; }
 .max-w-\[48\%\] { max-width: 48%; }
+.border-t-2 { border-top-width: 2px; border-top-style: solid; }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -802,7 +803,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.1';
+    const APP_VERSION = 'v3.2';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1936,7 +1937,15 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           const overlap = p => !ingOf(p).length || ingOf(p).some(x => keys.has(sameKey(x.name)));
           const mainKey = sameKey(ings[0].name);
           if (match && !overlap(match)) match = null;
-          if (!match) match = compareCandidates(lastLabel, null).find(p => sameKey(ingOf(p)[0]?.name) === mainKey && (!lastLabel.qty_per_bottle || pillsOf(p) === lastLabel.qty_per_bottle) && ingOf(p).filter(x => keys.has(sameKey(x.name))).length >= Math.max(1, Math.ceil(ingOf(p).length * 0.6)) && ings.every(x => ingOf(p).some(y => sameKey(y.name) === sameKey(x.name)))) || null;
+          // 用成分找同一款：主成分相同、之前記錄的成分大多讀得到、含量都一樣（多讀到的細項不影響）
+          const sameAmounts = p => ingOf(p).every(y => {
+            const x = ings.find(z => sameKey(z.name) === sameKey(y.name));
+            if (!x || x.amount == null || y.amount == null) return true;
+            const a = toMgAmount(x.name, x.amount, x.unit), b = toMgAmount(y.name, y.amount, y.unit);
+            if (a !== null && b !== null) return Math.abs(a - b) <= Math.max(a, b) * 0.05;
+            return Number(x.amount) === Number(y.amount);
+          });
+          if (!match) match = compareCandidates(lastLabel, null).find(p => mainKeyOf(p) === mainKeyOf(lastLabel) && (!lastLabel.qty_per_bottle || !pillsOf(p) || pillsOf(p) === lastLabel.qty_per_bottle) && ingOf(p).filter(x => keys.has(sameKey(x.name))).length >= Math.max(1, Math.ceil(ingOf(p).length * 0.6)) && sameAmounts(p)) || null;
         }
         if (match && quality === 'fast') { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
         updateFormPreview();
@@ -3186,6 +3195,68 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const p = prod(pid);
       return r && pillsOf(p) ? Number(r.paid_unit_price) / pillsOf(p) : null;
     }
+    let cmpState = null;
+    // 這次的價格：有填實付總價用實付；沒填用商品頁原價
+    function newPriceInfo() {
+      const L = cmpState?.L; if (!L) return null;
+      const bottles = Math.max(1, Number($('form-bottles').value) || 1);
+      const total = Number($('form-price').value) || 0;
+      const pills = Number($('form-per-bottle').value) || Number(L.qty_per_bottle) || 0;
+      const perBottle = total ? total / bottles : (Number(L.price) || 0);
+      return { perBottle: perBottle || null, pills, original: !total && !!L.price };
+    }
+    function prevPriceInfo(p) {
+      const r = db.purchases.filter(x => x.product_id === p.id && Number(x.paid_unit_price) > 0).sort((a, b) => String(purchaseDate(b) || '').localeCompare(String(purchaseDate(a) || '')))[0];
+      return { perBottle: r ? Number(r.paid_unit_price) : null, pills: pillsOf(p), date: r ? purchaseDate(r) : null };
+    }
+    // 這個人每天吃幾顆：有排程用排程；沒有就以「一份」計
+    function dailyPills(p, isNew) {
+      const m = member($('form-member').value);
+      const pid = isNew ? cmpState.matchId : p.id;
+      const dose = m && pid ? db.schedules.filter(s => s.member_id === m.id && s.product_id === pid && isEffectiveActive(s)).reduce((a, s) => a + (Number(s.dose) || 0), 0) : 0;
+      return { n: dose || servingOf(p), fromSchedule: !!dose };
+    }
+    function priceRowsHtml() {
+      if (!cmpState) return '';
+      const { L, cols } = cmpState;
+      const info = cols.map(c => {
+        const pi = c.p === L ? newPriceInfo() : prevPriceInfo(c.p);
+        const unit = pi.perBottle && pi.pills ? pi.perBottle / pi.pills : null;
+        const day = dailyPills(c.p, c.p === L);
+        return { pi, unit, serving: unit ? unit * servingOf(c.p) : null, daily: unit ? unit * day.n : null, day };
+      });
+      const $f = v => v === null || v === undefined ? '—' : '$' + (v >= 100 ? Math.round(v).toLocaleString('zh-TW') : v.toFixed(1));
+      const m = member($('form-member').value);
+      return `
+        <tr><td class="py-1 px-1 text-slate-500">每瓶實付</td>${info.map((x, i) => `<td class="py-1 px-1">${$f(x.pi.perBottle)}${i === 0 && x.pi.original ? '<div class="text-[10px] text-amber-700">原價，還沒套券</div>' : ''}${i > 0 && x.pi.date ? `<div class="text-[10px] text-slate-400">${esc(x.pi.date)}</div>` : ''}</td>`).join('')}</tr>
+        <tr><td class="py-1 px-1 text-slate-500">單顆價格</td>${info.map(x => `<td class="py-1 px-1">${$f(x.unit)}</td>`).join('')}</tr>
+        <tr><td class="py-1 px-1 text-slate-500">每份價格</td>${info.map(x => `<td class="py-1 px-1">${$f(x.serving)}</td>`).join('')}</tr>
+        <tr><td class="py-1 px-1 text-slate-500">${m ? esc(m.name) + ' ' : ''}每天花費</td>${info.map(x => `<td class="py-1 px-1">${$f(x.daily)}<div class="text-[10px] text-slate-400">${x.day.fromSchedule ? `排程 ${num1(x.day.n)} 顆` : `以一份 ${num1(x.day.n)} 顆計`}</div></td>`).join('')}</tr>`;
+    }
+    function priceNotesHtml() {
+      if (!cmpState) return '';
+      const { L, cands, matchId } = cmpState;
+      const np = newPriceInfo();
+      if (!np || !np.perBottle || !np.pills) return '';
+      const nServing = np.perBottle / np.pills * servingOf(L);
+      const tagPrice = np.original ? '（用商品頁原價，套券後請填實付總價）' : '';
+      return cands.map(p => {
+        const pp = prevPriceInfo(p);
+        if (!pp.perBottle || !pp.pills) return '';
+        const tag = p.id === matchId ? '和上次買的同一款比：' : `和「${p.brand}」比：`;
+        if (p.id === matchId || pp.pills === np.pills) {
+          const diff = (np.perBottle - pp.perBottle) / pp.perBottle * 100;
+          return `<li>${esc(tag)}每瓶 $${Math.round(np.perBottle).toLocaleString('zh-TW')} vs $${Math.round(pp.perBottle).toLocaleString('zh-TW')}，${Math.abs(diff) < 1 ? '價格一樣' : (diff > 0 ? '貴 ' : '便宜 ') + Math.abs(Math.round(diff)) + '%'}${esc(tagPrice)}。</li>`;
+        }
+        const pServing = pp.perBottle / pp.pills * servingOf(p);
+        const diff = (nServing - pServing) / pServing * 100;
+        return `<li>${esc(tag)}每份 $${nServing.toFixed(1)} vs $${pServing.toFixed(1)}，${Math.abs(diff) < 1 ? '一樣' : (diff > 0 ? '貴 ' : '便宜 ') + Math.abs(Math.round(diff)) + '%'}${esc(tagPrice)}。</li>`;
+      }).join('');
+    }
+    function refreshComparePrices() {
+      if ($('cmp-price-rows')) $('cmp-price-rows').innerHTML = priceRowsHtml();
+      if ($('cmp-price-notes')) $('cmp-price-notes').innerHTML = priceNotesHtml();
+    }
     function renderCompare() {
       const box = $('compare-box');
       if (!box) return;
@@ -3208,11 +3279,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (mg === null) return `${num1(i.amount)} ${esc(i.unit || '')}${servingOf(p) > 1 ? `<div class="text-[10px] text-slate-400">每顆 ${num1(perPill(p, i))} ${esc(i.unit || '')}</div>` : ''}`;
         return `${esc(niceMass(mg, i.name))}${servingOf(p) > 1 ? `<div class="text-[10px] text-slate-400">每顆 ${esc(niceMass(mg / servingOf(p), i.name))}</div>` : ''}`;
       };
-      const newPrice = Number($('form-price').value) || Number(L.price) || 0;
-      const newBottles = Number($('form-bottles').value) || 1;
       const newPills = Number($('form-per-bottle').value) || Number(L.qty_per_bottle) || 0;
-      const newUnit = newPrice && newPills ? newPrice / newBottles / newPills : null;
-      const cols = [{ label: '新的', p: L, unit: newUnit }, ...cands.map(p => ({ label: p.id === matchId ? '同一品項（之前）' : '之前買的', p, unit: lastUnitPrice(p.id) }))];
+      const cols = [{ label: '新的', p: L }, ...cands.map(p => ({ label: p.id === matchId ? '同一品項（之前）' : '之前買的', p }))];
+      cmpState = { L, cands, matchId, cols };
       // 結論
       const notes = [];
       cands.forEach(p => {
@@ -3237,8 +3306,6 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           const fa = formOf(a.name), fb = formOf(b2.name);
           if (fa && fb && fa !== fb) notes.push(`${tag}${UL[k].label}的型態不同（${fa} vs ${fb}），吸收率可能不一樣。`);
         });
-        const up = lastUnitPrice(p.id);
-        if (newUnit && up) notes.push(`${tag}單顆 ${newUnit < up ? '比較便宜' : '比較貴'}（$${newUnit.toFixed(1)} vs $${up.toFixed(1)}）。`);
       });
       if (!cands.length) notes.push('之前沒有買過含類似成分的產品。');
       if (diffKeys.size) notes.unshift(`紅字：這次讀到的和之前記錄的不一樣（${names.filter(n => diffKeys.has(n.k)).map(n => n.name).join('、')}），請看一下標示，可能是 AI 看錯，也可能是配方改了。之前的紀錄不會被蓋掉。`);
@@ -3253,6 +3320,10 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           <div class="text-sm font-bold text-slate-900">成分比對${L.quality === 'high' ? '<span class="ml-1 text-[11px] font-semibold text-emerald-700">精準模式</span>' : ''}</div>
           ${L.quality === 'high' ? '' : '<button type="button" id="btn-reread" class="shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700">用精準模式重讀</button>'}
         </div>
+        <div class="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 border border-slate-200 p-2">
+          <label class="text-[11px] text-slate-500">實付總價（套券後）<input id="cmp-total" type="number" min="0" step="1" inputmode="numeric" value="${esc($('form-price').value)}" placeholder="${L.price ? '原價 ' + L.price : '購物車金額'}" class="mt-0.5 w-full text-sm bg-white border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+          <label class="text-[11px] text-slate-500">買幾瓶<input id="cmp-bottles" type="number" min="1" step="1" inputmode="numeric" value="${esc($('form-bottles').value || 1)}" class="mt-0.5 w-full text-sm bg-white border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+        </div>
         <div class="overflow-x-auto -mx-1">
           <table class="w-full text-xs border-collapse min-w-[320px]">
             <thead><tr class="text-left text-slate-500">
@@ -3263,11 +3334,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
               <tr><td class="py-1 px-1 text-slate-500">每份幾顆</td>${cols.map(c => `<td class="py-1 px-1">${servingOf(c.p)}</td>`).join('')}</tr>
               <tr><td class="py-1 px-1 text-slate-500">每瓶顆數</td>${cols.map(c => `<td class="py-1 px-1">${(c.p === L ? newPills : pillsOf(c.p)) || '—'}</td>`).join('')}</tr>
               ${names.map(({ k, name, zh }) => `<tr><td class="py-1 px-1 text-slate-700">${esc(name)}${zh ? `<div class="text-[10px] text-slate-400 leading-tight">${esc(zh)}</div>` : ''}</td>${cols.map(c => `<td class="py-1 px-1 ${c.p === L && diffKeys.has(k) ? 'text-rose-600 font-bold' : ''}">${cell(c.p, k)}</td>`).join('')}</tr>`).join('')}
-              <tr><td class="py-1 px-1 text-slate-500">單顆價格</td>${cols.map(c => `<td class="py-1 px-1">${c.unit ? '$' + c.unit.toFixed(1) : '—'}</td>`).join('')}</tr>
             </tbody>
+            <tbody id="cmp-price-rows" class="divide-y divide-slate-100 border-t-2 border-slate-200">${priceRowsHtml()}</tbody>
           </table>
         </div>
-        <ul class="text-xs text-slate-700 space-y-1 list-disc pl-4">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+        <ul class="text-xs text-slate-700 space-y-1 list-disc pl-4">${notes.map(n => `<li>${esc(n)}</li>`).join('')}<span id="cmp-price-notes">${priceNotesHtml()}</span></ul>
         ${UNIT_HELP}
         ${m ? `<div class="pt-2 border-t border-slate-100">
           <div class="text-xs font-bold text-slate-700 mb-1">如果 ${esc(m.name)} 每天吃一份${replaced ? '（取代同一品項，不重複計算）' : ''}</div>
@@ -3722,7 +3793,15 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       $('btn-receipt-run').addEventListener('click', runReceipt);
       ['form-member', 'form-existing-select'].forEach(id => $(id).addEventListener('change', () => renderCompare()));
       $('compare-box').addEventListener('click', e => { if (e.target.closest('#btn-reread')) runLabelScan('high', '精準模式重讀中'); });
-      ['form-price', 'form-bottles', 'form-per-bottle'].forEach(id => $(id).addEventListener('input', () => renderCompare()));
+      $('compare-box').addEventListener('input', e => {
+        if (e.target.id === 'cmp-total') { $('form-price').value = e.target.value; updateFormPreview(); refreshComparePrices(); }
+        if (e.target.id === 'cmp-bottles') { $('form-bottles').value = e.target.value; updateFormPreview(); refreshComparePrices(); }
+      });
+      ['form-price', 'form-bottles', 'form-per-bottle'].forEach(id => $(id).addEventListener('input', () => {
+        if ($('cmp-total') && id === 'form-price') $('cmp-total').value = $('form-price').value;
+        if ($('cmp-bottles') && id === 'form-bottles') $('cmp-bottles').value = $('form-bottles').value;
+        refreshComparePrices();
+      }));
       $('btn-reparse-ocr').addEventListener('click', () => { const t = $('ocr-raw-text').value.trim(); if (!t) { showToast('請先貼上瓶身文字'); return; } applyPastedText(t); });
       $('btn-clear-scan').addEventListener('click', clearScan);
       $('form-member').addEventListener('change', () => { fillProductSelect(); updateFormPreview(); });
