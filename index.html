@@ -805,7 +805,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.6';
+    const APP_VERSION = 'v3.7';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1907,7 +1907,55 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (se) showToast('排程沒更新成功：' + se.message);
       }
       const ok = await write(sb.from('purchases').insert(row), `已儲存「${brand}」這筆購買` + (usageDirty ? '，排程也更新了' : ''));
-      if (ok) { clearScan(); switchTab('reminders'); }
+      if (ok) { clearScan(); switchTab('reminders'); await askFollowOn(m.id, pid); }
+    }
+
+    // ---------- 買了新品項：跟正在吃的同成分，問要不要接續 ----------
+    function sameKindAs(a, b) {
+      const ka = mainKeyOf(a), kb = mainKeyOf(b);
+      if (ka && kb) return ka === kb;
+      const ca = String(a.category || '').trim(), cb = String(b.category || '').trim();
+      return !!ca && ca === cb;
+    }
+    function followOnCandidates(memberId, pid) {
+      const m = member(memberId), np = prod(pid);
+      if (!m || !np) return null;
+      const gk = groupKeyOf(m);
+      const inGroup = db.schedules.filter(x => { const mm = member(x.member_id); return mm && groupKeyOf(mm) === gk; });
+      if (inGroup.some(x => x.product_id === pid)) return null;          // 已經有排程，不用問
+      const tails = inGroup.filter(x => Number(x.dose) > 0 && (x.status === ACTIVE || x.follows_id)
+        && !db.schedules.some(y => y.follows_id === x.id));               // 只接在最後一項後面
+      const hits = tails.filter(x => { const p = prod(x.product_id); return p && sameKindAs(np, p); });
+      if (!hits.length) return null;
+      const prevPid = hits[0].product_id;                                  // 同組只挑一個前一項
+      return { m, np, prev: prod(prevPid), scheds: hits.filter(x => x.product_id === prevPid) };
+    }
+    function askFollowOn(memberId, pid) {
+      const c = followOnCandidates(memberId, pid);
+      if (!c) return Promise.resolve(false);
+      const who = c.scheds.map(x => member(x.member_id).name).join('、');
+      return new Promise(resolve => {
+        openModal('要接著吃嗎？', `
+          <div class="space-y-3 text-sm text-slate-700">
+            <p><b>${esc(c.np.brand)}</b> 跟 ${esc(who)} 正在吃的 <b>${esc(c.prev.brand)}</b> 主成分相同。</p>
+            <div class="grid gap-2">
+              <button type="button" data-fo="follow" class="py-2.5 rounded-xl bg-teal-600 text-white font-semibold">接在後面（吃完自動換）</button>
+              <button type="button" data-fo="both" class="py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">一起吃（同時開始）</button>
+              <button type="button" data-fo="no" class="py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">先不要（只記庫存）</button>
+            </div>
+            <p class="text-[11px] text-slate-400">每人用量照抄 ${esc(c.prev.brand)}，之後可在「排程」修改。</p>
+          </div>`);
+        modalOnClose = () => resolve(false);
+        $('modal-body').querySelectorAll('[data-fo]').forEach(b => b.addEventListener('click', async () => {
+          const act = b.dataset.fo;
+          modalOnClose = null; closeModal();
+          if (act === 'no') { resolve(false); return; }
+          const rows = c.scheds.map(x => ({ member_id: x.member_id, product_id: pid, time_slot: x.time_slot, dose: x.dose, days_per_week: x.days_per_week,
+            status: act === 'follow' ? '接續' : ACTIVE, follows_id: act === 'follow' ? x.id : null }));
+          const ok = await write(sb.from('schedules').insert(rows), act === 'follow' ? `已設定：${c.prev.brand} 吃完接 ${c.np.brand}` : `已加入排程：${c.np.brand}`);
+          resolve(ok);
+        }));
+      });
     }
 
     // 照片
@@ -3803,7 +3851,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (rows.some(r => !r.who)) { showToast('每一列都要選給誰'); return; }
         if (rows.some(r => !r.name.trim())) { showToast('品名不能空白'); return; }
         $('rc-save').disabled = true; $('rc-save').textContent = '存入中…';
-        let done = 0; const errs = [];
+        let done = 0; const errs = []; const saved = [];
         for (const r of rows) {
           const bottles = Math.max(1, Number(r.bottles) || 1), amount = Math.round(Number(r.amount) || 0), per = Number(r.per) || 0;
           try {
@@ -3825,6 +3873,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
               if (r.payer && r.payer !== r.who) row.paid_by = r.payer;
               const { error } = await sb.from('purchases').insert(row);
               if (error) throw error;
+              if (!saved.some(x => x.who === r.who && x.pid === pid)) saved.push({ who: r.who, pid });
             }
             done++;
           } catch (e) { errs.push(`${r.name}：${e.message}`); }
@@ -3833,6 +3882,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         await loadAll(); renderCurrent();
         receiptState.images = []; renderReceiptThumbs(); setReceiptStatus('');
         showToast(errs.length ? `存了 ${done} 筆，${errs.length} 筆失敗：${errs.join('；')}` : `已存入 ${done} 筆`);
+        for (const x of saved) await askFollowOn(x.who, x.pid);
       });
     }
     function setScanMode(mode) {
