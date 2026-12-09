@@ -801,7 +801,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.9';
+    const APP_VERSION = 'v3.0';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1889,32 +1889,49 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         $('photo-preview-wrap').classList.remove('hidden');
         $('photo-preview').src = currentPhotoDataUrl;
       } catch (e) { showToast('無法讀取照片，請換一張'); return; }
-      const t0 = Date.now();
-      const tick = () => setAiStatus(`AI 辨識中… ${Math.round((Date.now() - t0) / 1000)} 秒`, 'info');
-      tick(); const timer = setInterval(tick, 1000);
       lastLabel = null; renderCompare();
+      await runLabelScan('fast');
+    }
+    // quality：'fast' 先用最快的模型；'high' 精準模式（讀小字比較準，比較慢）
+    async function runLabelScan(quality, why) {
+      if (!currentPhotoDataUrl) return;
+      const t0 = Date.now();
+      const head = quality === 'high' ? (why || '精準模式重讀中') : 'AI 辨識中';
+      const tick = () => setAiStatus(`${head}… ${Math.round((Date.now() - t0) / 1000)} 秒`, 'info');
+      tick(); const timer = setInterval(tick, 1000);
       try {
-        const d = await callScan(currentPhotoDataUrl, 'label').finally(() => clearInterval(timer));
+        const d = await callScan(currentPhotoDataUrl, 'label', quality).finally(() => clearInterval(timer));
         const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(x => x && x.name && !NOT_INGREDIENT.test(x.name)) : [];
-        lastLabel = { brand: d.brand || '', category: d.category || '', qty_per_bottle: Number(d.qty_per_bottle) || null, serving_size: Number(d.serving_size) || 1, price: Number(d.price) || null, ingredients_json: ings };
-        if (d.brand) $('form-brand').value = d.brand;
+        lastLabel = { brand: d.brand || '', category: d.category || '', qty_per_bottle: Number(d.qty_per_bottle) || null, serving_size: Number(d.serving_size) || 1, price: Number(d.price) || null, ingredients_json: ings, quality };
+        if (d.brand && quality === 'fast') $('form-brand').value = d.brand;
         if (d.category && !$('form-category').value) $('form-category').value = d.category;
         if (lastLabel.qty_per_bottle) $('form-per-bottle').value = lastLabel.qty_per_bottle;
         const txt = ings.map(x => { const amt = [x.amount, x.unit].filter(v => v !== null && v !== undefined && v !== '').join(' '); const zh = zhName(x); const nm = zh ? `${x.name}（${zh}）` : x.name; return amt ? `${nm}：${amt}` : nm; });
         if (txt.length) $('form-ingredients').value = (lastLabel.serving_size > 1 ? `每份 ${lastLabel.serving_size} 顆：` : '') + txt.join('、');
-        let match = matchProduct(d.brand || '', lastLabel.qty_per_bottle);
-        if (ings.length) {
+        let match = quality === 'high' && $('form-existing-select').value ? prod($('form-existing-select').value) : matchProduct(d.brand || '', lastLabel.qty_per_bottle);
+        if (ings.length && quality === 'fast') {
           const keys = new Set(ings.map(x => sameKey(x.name)));
           const overlap = p => !ingOf(p).length || ingOf(p).some(x => keys.has(sameKey(x.name)));
           const mainKey = sameKey(ings[0].name);
           if (match && !overlap(match)) match = null;
           if (!match) match = compareCandidates(lastLabel, null).find(p => sameKey(ingOf(p)[0]?.name) === mainKey && pillsOf(p) === lastLabel.qty_per_bottle && ingOf(p).every(x => keys.has(sameKey(x.name)))) || null;
         }
-        if (match) { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
+        if (match && quality === 'fast') { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
         updateFormPreview();
         renderCompare();
-        setAiStatus(`已帶入辨識結果（${Math.round((Date.now() - t0) / 1000)} 秒）` + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。下面有成分比對，請檢查後填金額。', 'ok');
+        const secs = Math.round((Date.now() - t0) / 1000);
+        const diffs = match ? labelDiffKeys(lastLabel, match) : new Set();
+        if (quality === 'fast' && diffs.size) {
+          // 對到同一款但數字不一樣 → 自動用精準模式再讀一次
+          await runLabelScan('high', '數字和之前記錄的對不上，用精準模式重讀中');
+          return;
+        }
+        let msg = `已帶入辨識結果（${secs} 秒${quality === 'high' ? '，精準模式' : ''}）` + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。';
+        if (quality === 'high' && diffs.size) msg += '精準模式讀到的數字還是和之前不同，可能是配方改了，請看一下標示（紅字）。';
+        else msg += '下面有成分比對，請檢查後填金額。';
+        setAiStatus(msg, diffs.size ? 'info' : 'ok');
       } catch (err) {
+        if (quality === 'high' && lastLabel) { setAiStatus('精準模式重讀失敗：' + err.message + '。先顯示快速模式的結果，紅字請自己核對標示。', 'bad'); return; }
         setAiStatus('AI 辨識失敗：' + err.message + '。可以手動填寫，或用下面的備用方法。', 'bad');
         $('paste-box').classList.remove('hidden');
       }
@@ -3129,6 +3146,19 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       }).filter(x => x.related).sort((a, b) => b.score - a.score);
       return out.slice(0, 3).map(x => x.p);
     }
+    // 同一款但這次讀到的數字不一樣的成分
+    function labelDiffKeys(L, p) {
+      const out = new Set();
+      if (!L || !p || !ingOf(p).length) return out;
+      const valOf = (q, k) => { const i = ingOf(q).find(x => sameKey(x.name) === k); if (!i || i.amount == null) return null; const mg = toMgAmount(i.name, i.amount, i.unit); return mg !== null ? mg : Number(i.amount) + '|' + String(i.unit || '').toLowerCase(); };
+      ingOf(L).forEach(i => {
+        const k = sameKey(i.name), a = valOf(L, k), b = valOf(p, k);
+        if (a === null || b === null) return;
+        const differ = typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) / Math.max(a, b) > 0.01 : a !== b;
+        if (differ) out.add(k);
+      });
+      return out;
+    }
     function lastUnitPrice(pid) {
       const r = db.purchases.filter(x => x.product_id === pid).sort((a, b) => String(purchaseDate(b) || '').localeCompare(String(purchaseDate(a) || '')))[0];
       const p = prod(pid);
@@ -3146,16 +3176,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const addName = i => { const k = sameKey(i.name); if (k && !names.some(n => n.k === k)) names.push({ k, name: enOf(i), zh: zhName(i) }); };
       ingOf(L).forEach(addName);
       cands.forEach(p => ingOf(p).forEach(addName));
-      // 同一款但這次讀到的數字不一樣 → 標紅
-      const valOf = (p, k) => { const i = ingOf(p).find(x => sameKey(x.name) === k); if (!i || i.amount == null) return null; const mg = toMgAmount(i.name, i.amount, i.unit); return mg !== null ? mg : Number(i.amount) + '|' + String(i.unit || '').toLowerCase(); };
       const same = matchId ? cands.find(p => p.id === matchId) : null;
-      const diffKeys = new Set();
-      if (same) names.forEach(({ k }) => {
-        const a = valOf(L, k), b = valOf(same, k);
-        if (a === null || b === null) return;
-        const differ = typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) / Math.max(a, b) > 0.01 : a !== b;
-        if (differ) diffKeys.add(k);
-      });
+      const diffKeys = same ? labelDiffKeys(L, same) : new Set();
       const cell = (p, k) => {
         const i = ingOf(p).find(x => sameKey(x.name) === k);
         if (!i) return '<span class="text-slate-300">—</span>';
@@ -3205,7 +3227,10 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const extra = replaced ? null : { p: fake, dose: servingOf(L), isNew: true };
       box.classList.remove('hidden');
       box.innerHTML = `
-        <div class="text-sm font-bold text-slate-900">成分比對</div>
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-sm font-bold text-slate-900">成分比對${L.quality === 'high' ? '<span class="ml-1 text-[11px] font-semibold text-emerald-700">精準模式</span>' : ''}</div>
+          ${L.quality === 'high' ? '' : '<button type="button" id="btn-reread" class="shrink-0 px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700">用精準模式重讀</button>'}
+        </div>
         <div class="overflow-x-auto -mx-1">
           <table class="w-full text-xs border-collapse min-w-[320px]">
             <thead><tr class="text-left text-slate-500">
@@ -3359,8 +3384,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (!out) break;
       }
     }
-    async function callScan(dataUrl, mode) {
-      const { data, error } = await sb.functions.invoke('scan-label', { body: { image: dataUrl.split(',')[1], mime: 'image/jpeg', mode } });
+    async function callScan(dataUrl, mode, quality) {
+      const { data, error } = await sb.functions.invoke('scan-label', { body: { image: dataUrl.split(',')[1], mime: 'image/jpeg', mode, quality: quality || 'fast' } });
       if (error) {
         let msg = '';
         try { msg = (await error.context.json()).error || ''; } catch (e) {}
@@ -3674,6 +3699,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       });
       $('btn-receipt-run').addEventListener('click', runReceipt);
       ['form-member', 'form-existing-select'].forEach(id => $(id).addEventListener('change', () => renderCompare()));
+      $('compare-box').addEventListener('click', e => { if (e.target.closest('#btn-reread')) runLabelScan('high', '精準模式重讀中'); });
       ['form-price', 'form-bottles', 'form-per-bottle'].forEach(id => $(id).addEventListener('input', () => renderCompare()));
       $('btn-reparse-ocr').addEventListener('click', () => { const t = $('ocr-raw-text').value.trim(); if (!t) { showToast('請先貼上瓶身文字'); return; } applyPastedText(t); });
       $('btn-clear-scan').addEventListener('click', clearScan);
