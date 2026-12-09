@@ -832,7 +832,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v4.6';
+    const APP_VERSION = 'v4.7';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1578,7 +1578,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return `
         <button data-action="buy" data-id="${id}" title="記一筆購買" class="${cls} bg-teal-50 hover:bg-teal-100 text-teal-700 ${compact ? '' : 'flex-1 justify-center font-semibold'}"><i data-lucide="${x.kind === 'proxy' ? 'plus' : 'camera'}" class="w-3.5 h-3.5"></i>${label('記一筆購買')}</button>
         <button data-action="ics" data-id="${id}" title="加入行事曆" class="${cls} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>${label('提醒')}</button>
-        <button data-action="adjust" data-id="${id}" title="${x.kind === 'proxy' ? '編輯' : '盤點 / 調整'}" class="${cls} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>${label(x.kind === 'proxy' ? '編輯' : '盤點')}</button>`;
+        <button data-action="adjust" data-id="${id}" title="${x.kind === 'proxy' ? '編輯' : '盤點 / 調整'}" class="${cls} ${compact ? 'px-2 flex items-center gap-1 text-[11px] font-semibold' : ''} bg-slate-100 hover:bg-slate-200 text-slate-700"><i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>${x.kind === 'proxy' ? label('編輯') : '調整剩餘'}</button>`;
     }
     function reminderRow(x, showOwner) {
       const b = BADGES[x.status];
@@ -1735,7 +1735,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           <button data-del-count="${c.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
         </div>`).join('') : '<p class="text-xs text-slate-400">還沒有盤點紀錄</p>';
 
-      openModal(`盤點與提醒 — ${p.brand}`, `
+      openModal(`調整剩餘 — ${p.brand}`, `
         <div class="text-xs text-slate-600 bg-teal-50/60 border border-teal-100 rounded-xl p-3 space-y-1">
           <div><strong>庫存歸屬：</strong>${esc(x.ownerLabel)}</div>
           <div><strong>目前估計：</strong>${x.remain === null ? '尚無資料' : num1(x.remain) + ' 顆'}${x.runOut ? `，預計 ${x.runOut} 用完` : ''}</div>
@@ -1743,19 +1743,34 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         </div>
         ${target ? `
         <form id="count-form" class="space-y-3">
-          <div class="text-xs font-bold text-slate-700">新增盤點（從這天起重新計算）</div>
-          <div class="grid grid-cols-2 gap-3">
+          <div class="text-xs font-bold text-slate-700">調整剩餘（從這天起重新計算）</div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-cnt-mode="delta" class="cnt-mode py-2 rounded-xl border text-xs font-semibold">多吃／少吃了幾顆</button>
+            <button type="button" data-cnt-mode="count" class="cnt-mode py-2 rounded-xl border text-xs font-semibold">實際數過剩幾顆</button>
+          </div>
+          <div id="cnt-delta-box" class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">多吃或少吃</label>
+              <select id="cnt-dir" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2"><option value="-1">多吃了</option><option value="1">少吃了（忘了吃）</option></select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">幾顆</label>
+              <input id="cnt-delta" type="number" min="0" step="1" value="1" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+          </div>
+          <div id="cnt-count-box" class="grid grid-cols-2 gap-3 hidden">
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">盤點日期</label>
               <input id="cnt-date" type="date" value="${ui.refDate}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-700 mb-1">實際剩幾顆（含未開封）</label>
-              <input id="cnt-qty" type="number" min="0" step="1" required class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+              <input id="cnt-qty" type="number" min="0" step="1" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
             </div>
           </div>
-          <input id="cnt-note" type="text" placeholder="備註（例如：1 瓶 + 12 顆）" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
-          <button type="submit" class="w-full py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存盤點</button>
+          <div id="cnt-preview" class="text-[11px] text-slate-600 bg-slate-50 rounded-xl px-3 py-2"></div>
+          <input id="cnt-note" type="text" placeholder="備註（選填）" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          <button type="submit" class="w-full py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
         </form>` : '<p class="text-xs text-rose-600">你沒有這組庫存的編輯權限</p>'}
         <div class="space-y-2 pt-2 border-t border-slate-100">
           <div class="text-xs font-bold text-slate-700">盤點紀錄</div>
@@ -1770,12 +1785,39 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         </form>
         <p class="text-[11px] text-slate-500">要改每日用量或暫停，請到「家人排程」。</p>`);
 
-      if (target) $('count-form').addEventListener('submit', async e => {
-        e.preventDefault();
-        const row = { member_id: target.id, product_id: p.id, counted_on: $('cnt-date').value || ui.refDate, qty: Number($('cnt-qty').value), note: $('cnt-note').value.trim() };
-        closeModal();
-        await write(sb.from('stock_counts').insert(row), '已儲存盤點');
-      });
+      if (target) {
+        let mode = x.remain === null ? 'count' : 'delta';
+        const newQty = () => {
+          if (mode === 'count') return $('cnt-qty').value === '' ? null : Number($('cnt-qty').value);
+          const n = Number($('cnt-delta').value) || 0;
+          return Math.max(0, Math.round((x.remain || 0) + Number($('cnt-dir').value) * n));
+        };
+        const paint = () => {
+          document.querySelectorAll('.cnt-mode').forEach(b => {
+            const on = b.dataset.cntMode === mode;
+            b.className = 'cnt-mode py-2 rounded-xl border text-xs font-semibold ' + (on ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-600 border-slate-200');
+          });
+          $('cnt-delta-box').classList.toggle('hidden', mode !== 'delta');
+          $('cnt-count-box').classList.toggle('hidden', mode !== 'count');
+          const q = newQty();
+          $('cnt-preview').innerHTML = x.remain === null && mode === 'delta' ? '還沒有估計值，請改用「實際數過剩幾顆」'
+            : (q === null ? `目前估計剩 <b>${num1(x.remain ?? 0)}</b> 顆，填入實際數量` : `目前估計剩 <b>${num1(x.remain ?? 0)}</b> 顆 → 改成 <b>${num1(q)}</b> 顆`);
+        };
+        document.querySelectorAll('.cnt-mode').forEach(b => b.addEventListener('click', () => { mode = b.dataset.cntMode; paint(); }));
+        ['cnt-dir', 'cnt-delta', 'cnt-qty'].forEach(id => $(id).addEventListener('input', paint));
+        paint();
+        $('count-form').addEventListener('submit', async e => {
+          e.preventDefault();
+          const q = newQty();
+          if (q === null || (mode === 'delta' && x.remain === null)) { showToast('請填數量'); return; }
+          const n = Number($('cnt-delta').value) || 0;
+          const auto = mode === 'delta' ? `${Number($('cnt-dir').value) < 0 ? '多吃' : '少吃'} ${n} 顆` : '';
+          const note = [auto, $('cnt-note').value.trim()].filter(Boolean).join('；');
+          const row = { member_id: target.id, product_id: p.id, counted_on: mode === 'count' ? ($('cnt-date').value || ui.refDate) : todayStr(), qty: q, note };
+          closeModal();
+          await write(sb.from('stock_counts').insert(row), '已調整剩餘');
+        });
+      }
       $('count-list').addEventListener('click', async e => {
         const btn = e.target.closest('[data-del-count]');
         if (!btn) return;
@@ -2698,7 +2740,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             </select>
           </div>
           <div class="flex justify-between gap-2 pt-2 border-t border-slate-100">
-            ${sch ? '<button type="button" id="sp-del" class="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">移除</button>' : '<span></span>'}
+            ${sch ? '<div class="flex gap-1.5"><button type="button" id="sp-del" class="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">移除</button><button type="button" id="sp-adjust" class="px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700">調整剩餘</button></div>' : '<span></span>'}
             <div class="flex gap-2">
               <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
               <button type="button" id="sp-save" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">${sch ? '儲存' : '加入排程'}</button>
@@ -2744,6 +2786,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         closeModal();
         if (sch) await write(sb.from('schedules').update(row).eq('id', sch.id), '已更新排程');
         else await write(sb.from('schedules').insert(row), '已加入排程');
+      });
+      if (sch) $('sp-adjust').addEventListener('click', () => {
+        const it = allReminderItems().find(r => r.kind !== 'proxy' && r.product && r.product.id === sch.product_id && r.groupKey === groupKeyOf(cur));
+        if (!it) { showToast('這個品項還沒有庫存紀錄'); return; }
+        closeModal(); openAdjustModal(it);
       });
       if (sch) $('sp-del').addEventListener('click', async e => {
         const b = e.currentTarget;
@@ -2831,12 +2878,17 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const el = $('proxy-items');
       if (!g) { el.innerHTML = ''; return; }
       if (!items.length) { el.innerHTML = `<div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">「${esc(g.name)}」還沒有品項，按右上「新增品項」</div>`; return; }
+      // 排序：暫停的放最後；其他照這支手機上拖過的順序
+      let order = [];
+      try { order = JSON.parse(localStorage.getItem('proxy_order_' + g.id) || '[]'); } catch (e) {}
+      const pos = id => { const i = order.indexOf(id); return i < 0 ? 9999 : i; };
+      items.sort((a, b) => ((a.status === 'paused') - (b.status === 'paused')) || (pos(a.item.id) - pos(b.item.id)));
       el.innerHTML = items.map(x => {
         const b = BADGES[x.status];
         const pct = x.lastCount > 0 && x.remain !== null ? Math.min(100, Math.round(x.remain / x.lastCount * 100)) : 0;
         const rows = x.purchases.slice().sort((p, q) => (q.bought_on || q.arrival_date || '').localeCompare(p.bought_on || p.arrival_date || ''));
         return `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+          <div data-pcard="${x.item.id}" class="pcard bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -2875,6 +2927,18 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
             </div>
           </div>`;
       }).join('');
+      if (window.Sortable) {
+        if (window._proxySortable) window._proxySortable.destroy();
+        window._proxySortable = Sortable.create(el, {
+          animation: 150, delay: 250, delayOnTouchOnly: true, draggable: '.pcard', ghostClass: 'sch-ghost',
+          filter: 'button, input, select, a', preventOnFilter: false,
+          onEnd: () => {
+            const ids = [...el.querySelectorAll('[data-pcard]')].map(d => d.dataset.pcard);
+            try { localStorage.setItem('proxy_order_' + g.id, JSON.stringify(ids)); } catch (e) {}
+            renderProxy(); lucide.createIcons();
+          }
+        });
+      }
     }
 
     function openProxyGroupModal(g) {
