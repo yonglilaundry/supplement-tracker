@@ -805,7 +805,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.3';
+    const APP_VERSION = 'v3.4';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -984,6 +984,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       if (error) { showToast('儲存失敗：' + error.message); return false; }
       await loadAll();
       renderCurrent();
+      syncReminderPlan();
       if (okMsg) showToast(okMsg);
       return true;
     }
@@ -1207,6 +1208,10 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       ['app', 'btn-settings'].forEach(id => $(id).classList.remove('hidden'));
       document.body.classList.remove('logged-out');
       switchTab(ui.tab);
+      // 有開通知的手機：確認訂閱還在，並更新每個品項的吃完日
+      if (lsGet('push_on') === '1') {
+        currentPushSub().then(sub => { if (!sub) lsSet('push_on', ''); else syncReminderPlan(); }).catch(() => {});
+      }
     }
 
     // ==========================================
@@ -2939,6 +2944,15 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           <p class="text-[11px] text-slate-500">由後端（Supabase）呼叫 Gemini，手機上不用填金鑰，宇和昱登入就能用。</p>
         </div>
         <div class="pt-2 border-t border-slate-100 space-y-2">
+          <div class="text-xs font-bold text-slate-700">手機通知</div>
+          <p class="text-[11px] text-slate-500 leading-relaxed">每天 12:30，快吃完的品項在「吃完前 14 天」和「吃完前 7 天」各提醒一次，同一天的合併成一則。</p>
+          <div id="push-status" class="text-[11px] text-slate-600"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-push-toggle" class="py-2.5 px-3 rounded-xl bg-teal-600 text-white text-xs font-semibold">開啟通知</button>
+            <button id="btn-push-test" class="py-2.5 px-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold">傳一則測試通知</button>
+          </div>
+        </div>
+        <div class="pt-2 border-t border-slate-100 space-y-2">
           <div class="text-xs font-bold text-slate-700">匯出</div>
           <button id="btn-export-all-ics" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 flex items-center justify-center gap-1.5"><i data-lucide="calendar-plus" class="w-4 h-4"></i>匯出全部補貨提醒到行事曆（.ics）</button>
           <button id="btn-export-csv" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i>匯出全部購買紀錄（CSV，含代購）</button>
@@ -2946,12 +2960,93 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       $('btn-update2').addEventListener('click', forceUpdate);
       $('btn-logout').addEventListener('click', async () => { closeModal(); await sb.auth.signOut(); });
       $('btn-export-csv').addEventListener('click', exportCsv);
+      refreshPushUi();
+      $('btn-push-toggle').addEventListener('click', togglePush);
+      $('btn-push-test').addEventListener('click', testPush);
       $('btn-export-all-ics').addEventListener('click', () => {
         const list = allReminderItems().filter(x => x.status !== 'paused' && x.remindDate);
         if (!list.length) { showToast('目前沒有可以排提醒的品項'); return; }
         icsFor(list, `全部補貨提醒_${ui.refDate}.ics`);
         showToast(`已匯出 ${list.length} 筆提醒`);
       });
+    }
+    // ---------- 手機通知 ----------
+    const VAPID_PUBLIC = 'BK0LqMI1dDHkVDsGaKsF0m8NthHA9zMvvaJliCTCrhnh8JxT_5JGkpxBsruIpV6lVarLxKm_j_QXs8BnCRWLkaU';
+    const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+    function b64ToBytes(b64) {
+      const pad = '='.repeat((4 - b64.length % 4) % 4);
+      const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(raw, c => c.charCodeAt(0));
+    }
+    async function currentPushSub() {
+      if (!pushSupported()) return null;
+      const reg = await navigator.serviceWorker.getRegistration();
+      return reg ? reg.pushManager.getSubscription() : null;
+    }
+    async function refreshPushUi() {
+      const st = $('push-status'), btn = $('btn-push-toggle'), tb = $('btn-push-test');
+      if (!st) return;
+      if (isIOS() && !isStandalone()) { st.textContent = 'iPhone 要從「主畫面」的 App 圖示打開，才能開通知。'; btn.disabled = true; tb.disabled = true; return; }
+      if (!pushSupported()) { st.textContent = '這個瀏覽器不支援通知（iPhone 需要 iOS 16.4 以上）。'; btn.disabled = true; tb.disabled = true; return; }
+      if (Notification.permission === 'denied') { st.textContent = '通知被關掉了：到 iPhone「設定 → 通知 → 保健食品」打開允許通知。'; btn.disabled = true; tb.disabled = true; return; }
+      const sub = await currentPushSub();
+      st.innerHTML = sub ? '<span class="text-emerald-700 font-semibold">這支手機已開啟通知</span>' : '這支手機還沒開通知';
+      btn.textContent = sub ? '關閉通知' : '開啟通知';
+      btn.className = 'py-2.5 px-3 rounded-xl text-xs font-semibold ' + (sub ? 'bg-slate-50 border border-slate-200 text-slate-700' : 'bg-teal-600 text-white');
+      tb.disabled = !sub;
+    }
+    async function togglePush() {
+      try {
+        const sub = await currentPushSub();
+        if (sub) {
+          await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+          await sub.unsubscribe();
+          lsSet('push_on', '');
+          showToast('這支手機的通知已關閉');
+        } else {
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') { showToast('沒有允許通知'); refreshPushUi(); return; }
+          const reg = await navigator.serviceWorker.register('sw.js');
+          await navigator.serviceWorker.ready;
+          const ns = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
+          const j = ns.toJSON();
+          const { error } = await sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+          if (error) { showToast('開啟失敗：' + error.message); return; }
+          lsSet('push_on', '1'); lsSet('plan_sig', '');
+          await syncReminderPlan();
+          showToast('通知已開啟，可以按「傳一則測試通知」試試');
+        }
+      } catch (e) { showToast('通知設定失敗：' + (e.message || e)); }
+      refreshPushUi();
+    }
+    async function testPush() {
+      const { data, error } = await sb.functions.invoke('daily-push', { body: { test: true } });
+      if (error) {
+        let msg = ''; try { msg = (await error.context.json()).error || ''; } catch (e) {}
+        showToast('測試失敗：' + (msg || error.message)); return;
+      }
+      showToast(data && data.sent ? '已送出，幾秒內會收到' : '沒有送出，請重開通知再試');
+    }
+    // 把「每個品項哪天吃完」寫到後端，每天 12:30 由後端比對後送通知
+    async function syncReminderPlan() {
+      if (lsGet('push_on') !== '1' || !me) return;
+      const items = allReminderItems().filter(x => x.status !== 'paused' && x.runOut && x.daysLeft !== null);
+      const rows = items.map(x => x.kind === 'proxy'
+        ? { item_key: x.key, kind: 'proxy', label: x.item.name, owner: x.group ? x.group.name : '', run_out: x.runOut }
+        : { item_key: x.key, kind: 'family', label: x.chain && !x.exhausted && x.next ? x.next.name : x.name, owner: x.ownerLabel || '', run_out: x.runOut });
+      const sig = JSON.stringify(rows.map(r => [r.item_key, r.run_out, r.label]).sort());
+      if (sig === lsGet('plan_sig')) return;
+      const { data: old } = await sb.from('reminder_plan').select('item_key');
+      const keep = new Set(rows.map(r => r.item_key));
+      const stale = (old || []).map(r => r.item_key).filter(k => !keep.has(k));
+      if (stale.length) await sb.from('reminder_plan').delete().in('item_key', stale);
+      if (rows.length) {
+        const { error } = await sb.from('reminder_plan').upsert(rows.map(r => ({ ...r, updated_at: new Date().toISOString() })), { onConflict: 'user_id,item_key' });
+        if (error) return;
+      }
+      lsSet('plan_sig', sig);
     }
     function exportCsv() {
       const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
