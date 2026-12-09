@@ -430,6 +430,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 .border-amber-300 { border-color: #F2C47A; } .border-teal-400 { border-color: #E8835C; }
 .text-amber-700 { color: #854F0B; } .text-amber-800\/80 { color: rgba(99, 56, 6, 0.8); } .text-slate-300 { color: #CFC3B5; }
 .disabled\:opacity-40:disabled { opacity: 0.4; }
+.max-w-\[48\%\] { max-width: 48%; }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -541,16 +542,16 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         <div id="scan-label-pane" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
           <div class="md:col-span-5 space-y-3">
             <label for="camera-input" class="block cursor-pointer rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/50 hover:bg-teal-50 transition p-5 text-center">
-              <input id="camera-input" type="file" accept="image/*" class="hidden" />
+              <input id="camera-input" type="file" accept="image/*" multiple class="hidden" />
               <div id="photo-placeholder" class="space-y-2">
                 <div class="w-12 h-12 rounded-2xl bg-teal-600 text-white flex items-center justify-center mx-auto shadow-sm">
                   <i data-lucide="camera" class="w-6 h-6"></i>
                 </div>
                 <div class="text-sm font-semibold text-teal-900">點這裡拍照 / 選擇照片</div>
-                <div class="text-xs text-teal-700/80">可以拍照，或從相簿選截圖（iHerb 商品頁也可以）</div>
+                <div class="text-xs text-teal-700/80 leading-relaxed">可以拍照或從相簿選，一次最多 2 張：<br>商品頁（品名、價格）＋ 放大的營養標示</div>
               </div>
               <div id="photo-preview-wrap" class="hidden space-y-2">
-                <img id="photo-preview" src="" alt="瓶身照片預覽" class="max-h-56 mx-auto rounded-xl object-contain border border-slate-200 bg-white" />
+                <div id="photo-preview" class="flex justify-center gap-2"></div>
                 <div class="text-xs text-teal-700 font-medium">點一下可重拍或換照片</div>
               </div>
             </label>
@@ -801,7 +802,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.0';
+    const APP_VERSION = 'v3.1';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -869,6 +870,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       activeMember: null, proxyGroup: null, statsYear: 'all', refDate: todayStr()
     };
     let currentPhotoDataUrl = '';
+    let currentPhotos = [];
 
     // ==========================================
     // 2. 小工具
@@ -1806,7 +1808,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       $('form-date').value = todayStr();
       $('form-bottles').value = 1;
       $('ocr-raw-text').value = '';
-      currentPhotoDataUrl = '';
+      currentPhotoDataUrl = ''; currentPhotos = [];
       $('photo-placeholder').classList.remove('hidden');
       $('photo-preview-wrap').classList.add('hidden');
       $('ai-status').classList.add('hidden');
@@ -1882,26 +1884,46 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       el.className = 'rounded-xl border px-3 py-2 text-xs ' + (tone === 'bad' ? 'bg-rose-50 border-rose-200 text-rose-700' : tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-sky-50 border-sky-200 text-sky-800');
       el.textContent = text;
     }
-    async function handlePhotoSelected(file) {
+    async function handlePhotoSelected(files) {
+      const list = [...files].slice(0, 2);
+      if (files.length > 2) showToast('一次最多 2 張，只取前 2 張');
       try {
-        currentPhotoDataUrl = await compressImage(file, 1024);
+        // 截圖不縮小（最長邊上限 2600），小字才讀得清楚
+        currentPhotos = await Promise.all(list.map(f => compressImage(f, 2600)));
+        currentPhotoDataUrl = currentPhotos[0] || '';
         $('photo-placeholder').classList.add('hidden');
         $('photo-preview-wrap').classList.remove('hidden');
-        $('photo-preview').src = currentPhotoDataUrl;
+        $('photo-preview').innerHTML = currentPhotos.map((u, i) => `<img src="${u}" alt="照片 ${i + 1}" class="max-h-56 ${currentPhotos.length > 1 ? 'max-w-[48%]' : ''} rounded-xl object-contain border border-slate-200 bg-white" />`).join('');
       } catch (e) { showToast('無法讀取照片，請換一張'); return; }
       lastLabel = null; renderCompare();
       await runLabelScan('fast');
     }
+    // 兩張的結果合併：品名、價格、顆數取「有價格或顆數」的那張；成分取讀到最多含量的那張
+    function mergeLabelResults(rs) {
+      const ingsOf = d => (Array.isArray(d.ingredients) ? d.ingredients : []).filter(x => x && x.name && !NOT_INGREDIENT.test(x.name));
+      const numCount = d => ingsOf(d).filter(x => x.amount !== null && x.amount !== undefined && x.amount !== '').length;
+      const meta = rs.find(d => d.price || d.qty_per_bottle) || rs.find(d => d.brand) || rs[0];
+      const ingSrc = rs.slice().sort((a, b) => numCount(b) - numCount(a) || (a.price ? 1 : 0) - (b.price ? 1 : 0))[0];
+      return {
+        brand: meta.brand || ingSrc.brand || '', category: ingSrc.category || meta.category || '',
+        qty_per_bottle: meta.qty_per_bottle || ingSrc.qty_per_bottle || null, price: meta.price || ingSrc.price || null,
+        serving_size: ingSrc.serving_size || meta.serving_size || 1, ingredients: ingsOf(ingSrc)
+      };
+    }
     // quality：'fast' 先用最快的模型；'high' 精準模式（讀小字比較準，比較慢）
     async function runLabelScan(quality, why) {
-      if (!currentPhotoDataUrl) return;
+      if (!currentPhotos.length) return;
       const t0 = Date.now();
-      const head = quality === 'high' ? (why || '精準模式重讀中') : 'AI 辨識中';
+      const head = (quality === 'high' ? (why || '精準模式重讀中') : 'AI 辨識中') + (currentPhotos.length > 1 ? `（${currentPhotos.length} 張同時）` : '');
       const tick = () => setAiStatus(`${head}… ${Math.round((Date.now() - t0) / 1000)} 秒`, 'info');
       tick(); const timer = setInterval(tick, 1000);
       try {
-        const d = await callScan(currentPhotoDataUrl, 'label', quality).finally(() => clearInterval(timer));
-        const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(x => x && x.name && !NOT_INGREDIENT.test(x.name)) : [];
+        const settled = await Promise.allSettled(currentPhotos.map(u => callScan(u, 'label', quality))).finally(() => clearInterval(timer));
+        const okRs = settled.filter(x => x.status === 'fulfilled').map(x => x.value);
+        if (!okRs.length) throw settled[0].reason;
+        const failNote = okRs.length < settled.length ? `（有一張讀不到：${settled.find(x => x.status === 'rejected').reason.message}）` : '';
+        const d = mergeLabelResults(okRs);
+        const ings = d.ingredients;
         lastLabel = { brand: d.brand || '', category: d.category || '', qty_per_bottle: Number(d.qty_per_bottle) || null, serving_size: Number(d.serving_size) || 1, price: Number(d.price) || null, ingredients_json: ings, quality };
         if (d.brand && quality === 'fast') $('form-brand').value = d.brand;
         if (d.category && !$('form-category').value) $('form-category').value = d.category;
@@ -1914,7 +1936,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           const overlap = p => !ingOf(p).length || ingOf(p).some(x => keys.has(sameKey(x.name)));
           const mainKey = sameKey(ings[0].name);
           if (match && !overlap(match)) match = null;
-          if (!match) match = compareCandidates(lastLabel, null).find(p => sameKey(ingOf(p)[0]?.name) === mainKey && pillsOf(p) === lastLabel.qty_per_bottle && ingOf(p).every(x => keys.has(sameKey(x.name)))) || null;
+          if (!match) match = compareCandidates(lastLabel, null).find(p => sameKey(ingOf(p)[0]?.name) === mainKey && (!lastLabel.qty_per_bottle || pillsOf(p) === lastLabel.qty_per_bottle) && ingOf(p).filter(x => keys.has(sameKey(x.name))).length >= Math.max(1, Math.ceil(ingOf(p).length * 0.6)) && ings.every(x => ingOf(p).some(y => sameKey(y.name) === sameKey(x.name)))) || null;
         }
         if (match && quality === 'fast') { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
         updateFormPreview();
@@ -1926,7 +1948,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           await runLabelScan('high', '數字和之前記錄的對不上，用精準模式重讀中');
           return;
         }
-        let msg = `已帶入辨識結果（${secs} 秒${quality === 'high' ? '，精準模式' : ''}）` + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。';
+        let msg = `已帶入辨識結果（${secs} 秒${quality === 'high' ? '，精準模式' : ''}）${failNote}` + (match ? `，對到既有品項「${match.brand}」` : (d.brand ? '，是新品項' : '，沒看到品名，請從「既有品項」選或自己填')) + '。';
         if (quality === 'high' && diffs.size) msg += '精準模式讀到的數字還是和之前不同，可能是配方改了，請看一下標示（紅字）。';
         else msg += '下面有成分比對，請檢查後填金額。';
         setAiStatus(msg, diffs.size ? 'info' : 'ok');
@@ -3683,7 +3705,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       });
 
       // 拍照
-      $('camera-input').addEventListener('change', e => { if (e.target.files[0]) handlePhotoSelected(e.target.files[0]); });
+      $('camera-input').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) handlePhotoSelected(fs); });
       document.querySelectorAll('[data-scan-mode]').forEach(b => b.addEventListener('click', () => setScanMode(b.dataset.scanMode)));
       setScanMode('label');
       $('receipt-input').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addReceiptFiles(fs); });
