@@ -493,12 +493,30 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         <div class="flex items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-bold text-slate-900">拍照記一筆購買</h2>
-            <p class="text-xs text-slate-500 mt-0.5">拍瓶身或營養標示，自動帶入品名、顆數與成分；金額和瓶數由你填</p>
+            <p class="text-xs text-slate-500 mt-0.5">瓶身／商品頁：帶入成分並和之前買的比對。收據／訂單：一次記整筆訂單。</p>
           </div>
           <button id="btn-clear-scan" type="button" class="text-xs text-slate-500 hover:text-slate-700 px-2.5 py-1 rounded-lg border border-slate-200 shrink-0">清空重填</button>
         </div>
+        <div class="flex items-center gap-2">
+          <button type="button" data-scan-mode="label">瓶身／商品頁</button>
+          <button type="button" data-scan-mode="receipt">收據／訂單截圖</button>
+        </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+        <div id="scan-receipt-pane" class="hidden space-y-3">
+          <label for="receipt-input" class="block cursor-pointer rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/60 hover:bg-amber-50 transition p-5 text-center">
+            <input id="receipt-input" type="file" accept="image/*" multiple class="hidden" />
+            <div class="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center mx-auto shadow-sm"><i data-lucide="receipt" class="w-6 h-6"></i></div>
+            <div class="text-sm font-semibold text-amber-900 mt-2">選收據或訂單截圖（可一次選多張）</div>
+            <div class="text-xs text-amber-800/80 mt-1">每張都會先讓你塗黑姓名、電話、地址，再送出辨識</div>
+          </label>
+          <div id="receipt-thumbs" class="flex flex-wrap gap-2"></div>
+          <div id="receipt-status" class="hidden rounded-xl border px-3 py-2 text-xs"></div>
+          <div class="flex justify-end">
+            <button id="btn-receipt-run" type="button" disabled class="px-4 py-2 rounded-xl bg-teal-600 disabled:opacity-40 text-white text-xs font-semibold">開始辨識</button>
+          </div>
+        </div>
+
+        <div id="scan-label-pane" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
           <div class="md:col-span-5 space-y-3">
             <label for="camera-input" class="block cursor-pointer rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/50 hover:bg-teal-50 transition p-5 text-center">
               <input id="camera-input" type="file" accept="image/*" capture="environment" class="hidden" />
@@ -515,6 +533,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
               </div>
             </label>
             <div id="ai-status" class="hidden rounded-xl border px-3 py-2 text-xs"></div>
+            <div id="compare-box" class="hidden rounded-xl border border-slate-200 bg-white p-3 space-y-2"></div>
 
             <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
               <div class="flex items-center justify-between">
@@ -674,6 +693,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         </div>
       </div>
       <div id="schedule-content" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-start"></div>
+      <div id="schedule-intake" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-4"></div>
     </section>
 
     <!-- 5. 代購 -->
@@ -759,7 +779,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.4';
+    const APP_VERSION = 'v2.5';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1184,7 +1204,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
       if (t === 'reminders') renderReminders();
       if (t === 'scan') populateScanDropdowns();
       if (t === 'catalog') renderCatalog();
-      if (t === 'schedule') renderSchedule();
+      if (t === 'schedule') { renderSchedule(); renderIntakeCard(); }
       if (t === 'proxy') renderProxy();
       if (t === 'stats') renderStats();
       lucide.createIcons();
@@ -1768,6 +1788,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
       $('photo-placeholder').classList.remove('hidden');
       $('photo-preview-wrap').classList.add('hidden');
       $('ai-status').classList.add('hidden');
+      lastLabel = null; renderCompare();
       updateFormPreview();
     }
     async function savePurchase(e) {
@@ -1799,6 +1820,12 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
       };
       const payer = $('form-payer').value;
       if (payer && payer !== m.id) row.paid_by = payer;
+      if (lastLabel && lastLabel.ingredients_json.length) {
+        const cur = prod(pid);
+        if (!cur || !ingOf(cur).length || !$('form-existing-select').value) {
+          await sb.from('products').update({ ingredients_json: lastLabel.ingredients_json, serving_size: lastLabel.serving_size || 1 }).eq('id', pid);
+        }
+      }
       const ok = await write(sb.from('purchases').insert(row), `已儲存「${brand}」這筆購買`);
       if (ok) { clearScan(); switchTab('reminders'); }
     }
@@ -1840,32 +1867,31 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         $('photo-preview').src = currentPhotoDataUrl;
       } catch (e) { showToast('無法讀取照片，請換一張'); return; }
       setAiStatus('AI 辨識中，約 5–10 秒…', 'info');
+      lastLabel = null; renderCompare();
       try {
-        const r = await aiRecognize(currentPhotoDataUrl);
-        if (r.brand) $('form-brand').value = r.brand;
-        if (r.category && !$('form-category').value) $('form-category').value = r.category;
-        if (r.qty_per_bottle) $('form-per-bottle').value = r.qty_per_bottle;
-        if (r.ingredients) $('form-ingredients').value = r.ingredients;
-        const match = matchProduct(r.brand || '', r.qty_per_bottle);
+        const d = await callScan(currentPhotoDataUrl, 'label');
+        const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(x => x && x.name) : [];
+        lastLabel = { brand: d.brand || '', category: d.category || '', qty_per_bottle: Number(d.qty_per_bottle) || null, serving_size: Number(d.serving_size) || 1, price: Number(d.price) || null, ingredients_json: ings };
+        if (d.brand) $('form-brand').value = d.brand;
+        if (d.category && !$('form-category').value) $('form-category').value = d.category;
+        if (lastLabel.qty_per_bottle) $('form-per-bottle').value = lastLabel.qty_per_bottle;
+        const txt = ings.map(x => [x.name, [x.amount, x.unit].filter(v => v !== null && v !== undefined && v !== '').join(' ')].filter(Boolean).join(' '));
+        if (txt.length) $('form-ingredients').value = (lastLabel.serving_size > 1 ? `每份 ${lastLabel.serving_size} 顆：` : '') + txt.join('、');
+        let match = matchProduct(d.brand || '', lastLabel.qty_per_bottle);
+        if (ings.length) {
+          const keys = new Set(ings.map(x => sameKey(x.name)));
+          const overlap = p => !ingOf(p).length || ingOf(p).some(x => keys.has(sameKey(x.name)));
+          const mainKey = sameKey(ings[0].name);
+          if (match && !overlap(match)) match = null;
+          if (!match) match = compareCandidates(lastLabel, null).find(p => sameKey(ingOf(p)[0]?.name) === mainKey && pillsOf(p) === lastLabel.qty_per_bottle && ingOf(p).every(x => keys.has(sameKey(x.name)))) || null;
+        }
         if (match) { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
         updateFormPreview();
-        setAiStatus('已帶入辨識結果' + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。請檢查後填金額。', 'ok');
+        renderCompare();
+        setAiStatus('已帶入辨識結果' + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。下面有成分比對，請檢查後填金額。', 'ok');
       } catch (err) {
         setAiStatus('AI 辨識失敗：' + err.message + '。可以手動填寫。', 'bad');
       }
-    }
-    async function aiRecognize(dataUrl) {
-      const { data, error } = await sb.functions.invoke('scan-label', { body: { image: dataUrl.split(',')[1], mime: 'image/jpeg' } });
-      if (error) {
-        let msg = '';
-        try { msg = (await error.context.json()).error || ''; } catch (e) {}
-        if (!msg && /Failed to send|FunctionsFetchError/i.test(String(error.name || error.message))) msg = '後端辨識程式還沒部署，或網路不通';
-        throw new Error(msg || error.message || '辨識失敗');
-      }
-      const ing = Array.isArray(data.ingredients) ? data.ingredients.filter(x => x && x.name)
-        .map(x => [x.name, [x.amount, x.unit].filter(Boolean).join(' ')].filter(Boolean).join(' ')) : [];
-      const serv = Number(data.serving_size) > 1 ? `每份 ${data.serving_size} 顆：` : '';
-      return { brand: data.brand || '', category: data.category || '', qty_per_bottle: Number(data.qty_per_bottle) || null, ingredients: ing.length ? serv + ing.join('、') : '' };
     }
     function matchProduct(text, qty) {
       const lower = text.toLowerCase();
@@ -2820,16 +2846,607 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     }
 
     // ==========================================
+    // 14b. 成分、上限、塗黑、收據
+    // ==========================================
+    // 國健署「國人膳食營養素參考攝取量」第八版：成人每日上限攝取量（UL）
+    const UL = {
+      vitA: { label: '維生素 A', max: 3000, unit: 'mcg' },
+      vitD: { label: '維生素 D', max: 50, unit: 'mcg' },
+      vitE: { label: '維生素 E', max: 1000, unit: 'mg' },
+      vitC: { label: '維生素 C', max: 2000, unit: 'mg' },
+      b6: { label: '維生素 B6', max: 80, unit: 'mg' },
+      niacin: { label: '菸鹼素', max: 35, unit: 'mg', note: '含菸鹼醯胺一起算，僅供參考' },
+      folate: { label: '葉酸', max: 1000, unit: 'mcg' },
+      choline: { label: '膽素', max: 3500, unit: 'mg' },
+      ca: { label: '鈣', max: 2500, unit: 'mg' },
+      mg: { label: '鎂', max: 350, unit: 'mg', note: '只算補充品' },
+      fe: { label: '鐵', max: 40, unit: 'mg' },
+      zn: { label: '鋅', max: 35, unit: 'mg' },
+      iodine: { label: '碘', max: 1000, unit: 'mcg' },
+      se: { label: '硒', max: 400, unit: 'mcg' }
+    };
+    const UL_SOURCE = '上限依國民健康署「國人膳食營養素參考攝取量」第八版成人值；只算保健食品，不含三餐，僅供參考，不是醫療建議。';
+
+    // 成分名稱 → 統一代號（先比維生素，避免「Vitamin C (as calcium ascorbate)」被當成鈣）
+    const NUTRIENT_RULES = [
+      ['vitD', /vitamin\s*d\b|vitamin\s*d3|維生素\s*d|維他命\s*d|cholecalciferol|\bd3\b/i],
+      ['vitA', /vitamin\s*a\b|維生素\s*a|維他命\s*a|retinol|beta[-\s]?carotene/i],
+      ['vitE', /vitamin\s*e\b|維生素\s*e|維他命\s*e|tocopher/i],
+      ['vitC', /vitamin\s*c\b|維生素\s*c|維他命\s*c|ascorb/i],
+      ['b6', /vitamin\s*b6|維生素\s*b6|\bb6\b|pyridox/i],
+      ['niacin', /niacin|nicotin|菸鹼|vitamin\s*b3|\bb3\b/i],
+      ['folate', /folate|folic|葉酸|methylfolate|vitamin\s*b9|\bb9\b/i],
+      ['choline', /^choline|膽素/i],
+      ['ca', /calcium|鈣/i],
+      ['mg', /magnesium|鎂/i],
+      ['fe', /\biron\b|^鐵|鐵$/i],
+      ['zn', /zinc|鋅/i],
+      ['iodine', /iodine|碘/i],
+      ['se', /selenium|硒/i]
+    ];
+    // 不在上限表、但要抓重複的常見成分
+    const SAME_RULES = [
+      ['ALA', /lipoic|lipotic|\bala\b|硫辛酸/i], ['Q10', /q10|coenzyme|ubiquin|ubidecaren|輔酶/i], ['PQQ', /pqq|pyrroloquinoline/i],
+      ['GSH', /glutathione|\bgsh\b|穀胱甘肽|谷胱甘肽/i], ['UC-II', /uc-?ii|ucii|undenatured/i], ['玻尿酸', /hyaluron|透明質酸|玻尿酸/i],
+      ['膠原蛋白', /collagen|膠原蛋白/i], ['EPA', /\bepa\b|eicosapent/i], ['DHA', /\bdha\b|docosahex/i], ['Omega-3', /omega-?3/i],
+      ['葉黃素', /lutein|葉黃素/i], ['玉米黃素', /zeaxanthin|玉米黃/i], ['蝦青素', /astaxanthin|蝦青素|蝦紅素/i], ['MSM', /\bmsm\b|methylsulfonyl/i],
+      ['維生素 K2', /k2|menaquinone/i], ['硼', /boron|硼/i], ['PS', /phosphatidylserine|磷脂醯絲氨酸/i], ['L-Glutamine', /glutamine|麩醯胺|谷氨酰胺/i],
+      ['茶胺酸', /theanine|茶胺酸/i], ['維生素 B12', /b12|cobalamin/i], ['維生素 B1', /vitamin\s*b1\b|\bb1\b|thiamin/i], ['銅', /copper|銅/i],
+      ['葡萄糖胺', /glucosamine|葡萄糖胺/i], ['軟骨素', /chondroitin|軟骨素/i], ['蛋殼膜', /eggshell|蛋殼膜/i], ['益生菌', /lactobacillus|bifido|cfu|益生菌|乳酸桿菌/i]
+    ];
+    function nutrientKey(name) {
+      const n = String(name || '');
+      for (const [k, re] of NUTRIENT_RULES) if (re.test(n)) return k;
+      return null;
+    }
+    function sameKey(name) {
+      const k = nutrientKey(name);
+      if (k) return UL[k].label;
+      const n = String(name || '');
+      for (const [k2, re] of SAME_RULES) if (re.test(n)) return k2;
+      return n.replace(/\(.*?\)|（.*?）/g, '').trim().toLowerCase() || null;
+    }
+    // 換算成上限表的單位；換不了回傳 null（顯示「待確認」）
+    function toUlUnit(key, amount, unit) {
+      const a = Number(amount);
+      if (!isFinite(a) || amount === null || amount === '') return null;
+      const u = String(unit || '').toLowerCase().replace(/\s/g, '');
+      const target = UL[key].unit;
+      let mg = null;
+      if (u === 'iu') {
+        if (key === 'vitD') mg = a / 40 / 1000;
+        else if (key === 'vitA') mg = a * 0.3 / 1000;
+        else if (key === 'vitE') mg = a * 0.67;
+        else return null;
+      } else if (/^(mg|毫克)$/.test(u) || /^mg/.test(u)) mg = a;
+      else if (/^(mcg|μg|µg|ug|微克)/.test(u)) mg = a / 1000;
+      else if (/^(g|克|公克)$/.test(u)) mg = a * 1000;
+      else return null;
+      return target === 'mg' ? mg : mg * 1000;
+    }
+    function ingOf(p) { return Array.isArray(p?.ingredients_json) ? p.ingredients_json : []; }
+    function servingOf(p) { return Number(p?.serving_size) || 1; }
+
+    // 某人目前每天吃到的成分：{ ul: {key: {total, parts:[{name, amt}] , unknown:[]}}, same: {name: [產品…]} }
+    function memberIntake(m, extra) {
+      const res = { ul: {}, same: {}, missing: [] };
+      if (!m) return res;
+      const byProd = {};
+      db.schedules.filter(s => s.member_id === m.id && isEffectiveActive(s) && s.status !== '偶爾吃')
+        .forEach(s => { byProd[s.product_id] = (byProd[s.product_id] || 0) + (Number(s.dose) || 0); });
+      const items = Object.entries(byProd).map(([pid, dose]) => ({ p: prod(pid), dose })).filter(x => x.p);
+      if (extra) items.push(extra);
+      items.forEach(({ p, dose, isNew }) => {
+        const ings = ingOf(p);
+        if (!ings.length) { res.missing.push(p.brand); return; }
+        const factor = dose / servingOf(p);
+        const label = (isNew ? '（新）' : '') + (p.brand || '');
+        const seen = new Set();
+        ings.forEach(i => {
+          const k = nutrientKey(i.name);
+          if (k) {
+            const v = toUlUnit(k, i.amount, i.unit);
+            const slot = res.ul[k] || (res.ul[k] = { total: 0, parts: [], unknown: [] });
+            if (v === null) slot.unknown.push(label);
+            else { slot.total += v * factor; slot.parts.push({ name: label, amt: v * factor }); }
+          }
+          const sk = sameKey(i.name);
+          if (sk && !seen.has(sk)) { seen.add(sk); (res.same[sk] || (res.same[sk] = [])).push(label); }
+        });
+      });
+      return res;
+    }
+    function fmtAmt(v, unit) {
+      const r = v >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
+      return r.toLocaleString('zh-TW') + ' ' + unit + (unit === 'mcg' && v > 0 ? '' : '');
+    }
+    function ulLevel(ratio) { return ratio > 1 ? 'over' : ratio >= 0.8 ? 'near' : 'ok'; }
+    function intakeHtml(m, extra) {
+      const r = memberIntake(m, extra);
+      const keys = Object.keys(UL).filter(k => r.ul[k]);
+      const rows = keys.map(k => {
+        const s = r.ul[k], d = UL[k], ratio = s.total / d.max, lv = ulLevel(ratio);
+        const color = lv === 'over' ? 'bg-rose-500' : lv === 'near' ? 'bg-amber-400' : 'bg-emerald-500';
+        const tag = lv === 'over' ? '<span class="text-rose-600 font-bold">超過上限</span>' : lv === 'near' ? `<span class="text-amber-600 font-bold">${ratio >= 0.999 ? '已達上限' : '接近上限'}</span>` : '';
+        const extraVit = k === 'vitD' ? `（${Math.round(s.total * 40).toLocaleString('zh-TW')} IU）` : '';
+        return `<div class="py-1.5">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-semibold text-slate-800 shrink-0">${d.label}</span>
+            <span class="text-slate-600 text-right">${fmtAmt(s.total, d.unit)}${extraVit} / 上限 ${d.max.toLocaleString('zh-TW')} ${d.unit} ${tag}</span>
+          </div>
+          <div class="h-1.5 rounded-full bg-slate-100 mt-1 overflow-hidden"><div class="h-full ${color}" style="width:${Math.min(100, Math.round(ratio * 100))}%"></div></div>
+          <div class="text-[11px] text-slate-400 mt-0.5">${s.parts.map(x => `${esc(x.name)} ${fmtAmt(x.amt, d.unit)}`).join('、')}${s.unknown.length ? `；含量待確認：${s.unknown.map(esc).join('、')}` : ''}${d.note ? '（' + d.note + '）' : ''}</div>
+        </div>`;
+      }).join('');
+      const dups = Object.entries(r.same).filter(([, list]) => list.length > 1);
+      const dupHtml = dups.length ? `<div class="pt-2 space-y-1">
+          <div class="text-xs font-bold text-slate-700">同一成分出現在多個產品</div>
+          ${dups.map(([k, list]) => `<div class="text-[11px] text-slate-600"><span class="font-semibold text-amber-700">${esc(k)}</span>：${list.map(esc).join('、')}</div>`).join('')}
+        </div>` : '';
+      return `${rows || '<div class="text-xs text-slate-400">目前的產品都還沒有成分資料</div>'}
+        ${dupHtml}
+        ${r.missing.length ? `<div class="text-[11px] text-slate-400 pt-1">還沒有成分資料：${r.missing.map(esc).join('、')}</div>` : ''}
+        <div class="text-[10px] text-slate-400 pt-1 leading-relaxed">${UL_SOURCE}以有吃的那天計算（例如一週吃三天的 B 群，算吃的那天），不含「偶爾吃」的項目。</div>`;
+    }
+    function renderIntakeCard() {
+      const box = $('schedule-intake');
+      if (!box) return;
+      const m = member(ui.activeMember);
+      if (!m) { box.classList.add('hidden'); return; }
+      box.classList.remove('hidden');
+      const r = memberIntake(m);
+      const worst = Object.keys(r.ul).reduce((w, k) => Math.max(w, r.ul[k].total / UL[k].max), 0);
+      const badge = worst > 1 ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold">有成分超過上限</span>'
+        : worst >= 0.8 ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-bold">有成分接近上限</span>'
+        : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">都在上限內</span>';
+      box.innerHTML = `<details class="group" ${ui.intakeOpen ? 'open' : ''}>
+          <summary class="flex items-center justify-between gap-2 cursor-pointer list-none">
+            <span class="text-sm font-bold text-slate-900">${esc(m.name)} 每天吃到的成分</span>${badge}
+          </summary>
+          <div class="pt-2 divide-y divide-slate-100">${intakeHtml(m)}</div>
+        </details>`;
+      box.querySelector('details').addEventListener('toggle', e => { ui.intakeOpen = e.target.open; });
+    }
+
+    // ---------- 新產品成分比對 ----------
+    let lastLabel = null;
+    function perPill(p, i) { const a = Number(i.amount); return isFinite(a) && i.amount !== null ? a / servingOf(p) : null; }
+    function compareCandidates(label, matchId) {
+      const keys = new Set(ingOf(label).map(i => sameKey(i.name)).filter(Boolean));
+      const scored = db.products.filter(p => ingOf(p).length).map(p => {
+        const ks = ingOf(p).map(i => sameKey(i.name));
+        const main = sameKey(ingOf(p)[0]?.name);
+        let score = ks.filter(k => keys.has(k)).length + (keys.has(main) ? 2 : 0) + (p.id === matchId ? 10 : 0);
+        if (label.category && p.category && (p.category.includes(label.category) || label.category.includes(p.category))) score += 1;
+        return { p, score };
+      }).filter(x => x.score >= 2).sort((a, b) => b.score - a.score);
+      return scored.slice(0, 3).map(x => x.p);
+    }
+    function lastUnitPrice(pid) {
+      const r = db.purchases.filter(x => x.product_id === pid).sort((a, b) => String(purchaseDate(b) || '').localeCompare(String(purchaseDate(a) || '')))[0];
+      const p = prod(pid);
+      return r && pillsOf(p) ? Number(r.paid_unit_price) / pillsOf(p) : null;
+    }
+    function renderCompare() {
+      const box = $('compare-box');
+      if (!box) return;
+      if (!lastLabel || !ingOf(lastLabel).length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+      const L = lastLabel;
+      const matchId = $('form-existing-select').value || null;
+      const cands = compareCandidates(L, matchId);
+      const names = [];
+      const disp = (k, name) => (nutrientKey(name) || SAME_RULES.some(([x]) => x === k)) ? k : String(name).replace(/\(.*?\)|（.*?）/g, '').trim();
+      ingOf(L).forEach(i => { const k = sameKey(i.name); if (k && !names.some(n => n.k === k)) names.push({ k, name: disp(k, i.name) }); });
+      cands.forEach(p => ingOf(p).forEach(i => { const k = sameKey(i.name); if (k && !names.some(n => n.k === k)) names.push({ k, name: disp(k, i.name) }); }));
+      const cell = (p, k) => {
+        const i = ingOf(p).find(x => sameKey(x.name) === k);
+        if (!i) return '<span class="text-slate-300">—</span>';
+        if (i.amount === null || i.amount === undefined) return '<span class="text-slate-500">有（未標量）</span>';
+        const pp = perPill(p, i);
+        return `${num1(i.amount)} ${esc(i.unit || '')}${servingOf(p) > 1 ? `<div class="text-[10px] text-slate-400">每顆 ${num1(pp)}</div>` : ''}`;
+      };
+      const newPrice = Number($('form-price').value) || Number(L.price) || 0;
+      const newBottles = Number($('form-bottles').value) || 1;
+      const newPills = Number($('form-per-bottle').value) || Number(L.qty_per_bottle) || 0;
+      const newUnit = newPrice && newPills ? newPrice / newBottles / newPills : null;
+      const cols = [{ label: '新的', p: L, unit: newUnit }, ...cands.map(p => ({ label: p.id === matchId ? '同一品項（之前）' : '之前買的', p, unit: lastUnitPrice(p.id) }))];
+      // 結論
+      const notes = [];
+      cands.forEach(p => {
+        const tag = `和「${p.brand}」比：`;
+        if (servingOf(p) !== servingOf(L)) notes.push(`${tag}每份顆數不同（新的 ${servingOf(L)} 顆，之前 ${servingOf(p)} 顆），一天要吃幾顆要重新對。`);
+        names.forEach(({ k, name }) => {
+          const a = ingOf(L).find(x => sameKey(x.name) === k), b = ingOf(p).find(x => sameKey(x.name) === k);
+          if (a && b && a.amount != null && b.amount != null) {
+            const pa = perPill(L, a), pb = perPill(p, b);
+            const ua = String(a.unit || '').toLowerCase(), ub = String(b.unit || '').toLowerCase();
+            if (ua === ub && pb > 0 && Math.abs(pa - pb) / pb > 0.15) notes.push(`${tag}每顆 ${name} ${pa > pb ? '比較多' : '比較少'}（${num1(pa)} vs ${num1(pb)} ${a.unit}）。`);
+          }
+        });
+        const FORMS = ['bisglycinate', 'glycinate', 'gluconate', 'citrate', 'oxide', 'picolinate', 'carbonate', 'malate', 'threonate', 'chelate', 'sulfate', 'aspartate', 'orotate', 'ubiquinol', 'ubiquinone', 'triglyceride', 'ethyl ester'];
+        const formOf = n => { const t = String(n || '').toLowerCase(); const f = FORMS.find(x => t.includes(x)); return f === 'bisglycinate' ? 'glycinate' : f || null; };
+        ingOf(L).forEach(a => {
+          const k = nutrientKey(a.name); if (!k) return;
+          const b2 = ingOf(p).find(x => nutrientKey(x.name) === k); if (!b2) return;
+          const fa = formOf(a.name), fb = formOf(b2.name);
+          if (fa && fb && fa !== fb) notes.push(`${tag}${UL[k].label}的型態不同（${fa} vs ${fb}），吸收率可能不一樣。`);
+        });
+        const up = lastUnitPrice(p.id);
+        if (newUnit && up) notes.push(`${tag}單顆 ${newUnit < up ? '比較便宜' : '比較貴'}（$${newUnit.toFixed(1)} vs $${up.toFixed(1)}）。`);
+      });
+      if (!cands.length) notes.push('之前沒有買過含類似成分的產品。');
+      // 給誰吃：上限與重複
+      const m = member($('form-member').value);
+      const fake = { ...L, id: '__new', brand: L.brand || '新產品' };
+      const replaced = matchId ? db.schedules.some(s => m && s.member_id === m.id && s.product_id === matchId && isEffectiveActive(s)) : false;
+      const extra = replaced ? null : { p: fake, dose: servingOf(L), isNew: true };
+      box.classList.remove('hidden');
+      box.innerHTML = `
+        <div class="text-sm font-bold text-slate-900">成分比對</div>
+        <div class="overflow-x-auto -mx-1">
+          <table class="w-full text-xs border-collapse min-w-[320px]">
+            <thead><tr class="text-left text-slate-500">
+              <th class="py-1 px-1 font-semibold w-24">成分（每份）</th>
+              ${cols.map(c => `<th class="py-1 px-1 font-semibold align-bottom">${esc(c.label)}<div class="font-normal text-[10px] text-slate-400 truncate max-w-[9rem]">${esc(c.p.brand || '')}</div></th>`).join('')}
+            </tr></thead>
+            <tbody class="divide-y divide-slate-100">
+              <tr><td class="py-1 px-1 text-slate-500">每份幾顆</td>${cols.map(c => `<td class="py-1 px-1">${servingOf(c.p)}</td>`).join('')}</tr>
+              <tr><td class="py-1 px-1 text-slate-500">每瓶顆數</td>${cols.map(c => `<td class="py-1 px-1">${(c.p === L ? newPills : pillsOf(c.p)) || '—'}</td>`).join('')}</tr>
+              ${names.map(({ k, name }) => `<tr><td class="py-1 px-1 text-slate-700">${esc(name)}</td>${cols.map(c => `<td class="py-1 px-1">${cell(c.p, k)}</td>`).join('')}</tr>`).join('')}
+              <tr><td class="py-1 px-1 text-slate-500">單顆價格</td>${cols.map(c => `<td class="py-1 px-1">${c.unit ? '$' + c.unit.toFixed(1) : '—'}</td>`).join('')}</tr>
+            </tbody>
+          </table>
+        </div>
+        <ul class="text-xs text-slate-700 space-y-1 list-disc pl-4">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+        ${m ? `<div class="pt-2 border-t border-slate-100">
+          <div class="text-xs font-bold text-slate-700 mb-1">如果 ${esc(m.name)} 每天吃一份${replaced ? '（取代同一品項，不重複計算）' : ''}</div>
+          <div class="divide-y divide-slate-100">${intakeHtml(m, extra)}</div>
+        </div>` : ''}`;
+    }
+
+    // ---------- 塗黑個資 ----------
+    function loadImg(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+    function lsJson(k, d) { try { return JSON.parse(localStorage.getItem(k) || '') ?? d; } catch (e) { return d; } }
+    function lsJsonSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    // 回傳塗黑／裁切後的 dataURL；使用者取消回傳 null
+    function openRedactor(dataUrl, defaultSource) {
+      return new Promise(async resolve => {
+        const img = await loadImg(dataUrl);
+        const st = { source: defaultSource || 'other', rects: [], crop: null, mode: 'mask', drag: null };
+        const remembered = lsJson('redact_' + st.source, null);
+        if (remembered) { st.rects = remembered.rects || []; st.crop = remembered.crop || null; }
+        openModal('上傳前先遮個資', `
+          <div class="space-y-2">
+            <p class="text-xs text-slate-500">用手指拖出框框：「塗黑」會把姓名、電話、地址蓋掉；「裁切」只保留框內。Google 只會收到處理後的圖。</p>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-slate-500">截圖來源</span>
+              ${[['shopee', '蝦皮'], ['iherb', 'iHerb'], ['other', '其他']].map(([k, l]) => `<button type="button" data-src="${k}" class="rd-src px-2.5 py-1 rounded-lg text-xs border">${l}</button>`).join('')}
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button type="button" data-mode="mask" class="rd-mode px-2.5 py-1 rounded-lg text-xs border">塗黑</button>
+              <button type="button" data-mode="crop" class="rd-mode px-2.5 py-1 rounded-lg text-xs border">裁切</button>
+              <button type="button" id="rd-undo" class="px-2.5 py-1 rounded-lg text-xs border border-slate-200 text-slate-600">復原一步</button>
+              <button type="button" id="rd-clear" class="px-2.5 py-1 rounded-lg text-xs border border-slate-200 text-slate-600">全部清除</button>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden">
+              <canvas id="rd-canvas" class="block w-full" style="touch-action:none"></canvas>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" id="rd-cancel" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+              <button type="button" id="rd-ok" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">完成</button>
+            </div>
+          </div>`, true);
+        modalOnClose = () => resolve(null);
+        const cv = $('rd-canvas');
+        const W = Math.min(900, img.width), H = Math.round(img.height * W / img.width);
+        cv.width = W; cv.height = H;
+        const ctx = cv.getContext('2d');
+        const draw = () => {
+          ctx.drawImage(img, 0, 0, W, H);
+          ctx.fillStyle = '#000';
+          st.rects.forEach(r => ctx.fillRect(r[0] * W, r[1] * H, r[2] * W, r[3] * H));
+          if (st.crop) {
+            const [x, y, w, h] = st.crop.map((v, i) => v * (i % 2 ? H : W));
+            ctx.fillStyle = 'rgba(15,23,42,.55)';
+            ctx.fillRect(0, 0, W, y); ctx.fillRect(0, y + h, W, H - y - h); ctx.fillRect(0, y, x, h); ctx.fillRect(x + w, y, W - x - w, h);
+            ctx.strokeStyle = '#14b8a6'; ctx.lineWidth = 3; ctx.strokeRect(x, y, w, h);
+          }
+          if (st.drag) {
+            const d = st.drag;
+            ctx.strokeStyle = st.mode === 'crop' ? '#14b8a6' : '#e11d48'; ctx.lineWidth = 2;
+            ctx.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+          }
+          document.querySelectorAll('.rd-src').forEach(b => b.className = 'rd-src px-2.5 py-1 rounded-lg text-xs border ' + (b.dataset.src === st.source ? 'bg-teal-600 text-white border-teal-600' : 'border-slate-200 text-slate-600'));
+          document.querySelectorAll('.rd-mode').forEach(b => b.className = 'rd-mode px-2.5 py-1 rounded-lg text-xs border ' + (b.dataset.mode === st.mode ? 'bg-teal-600 text-white border-teal-600' : 'border-slate-200 text-slate-600'));
+        };
+        const pos = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; };
+        cv.addEventListener('pointerdown', e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); const p = pos(e); st.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; draw(); });
+        cv.addEventListener('pointermove', e => { if (!st.drag) return; const p = pos(e); st.drag.x1 = p.x; st.drag.y1 = p.y; draw(); });
+        const end = () => {
+          const d = st.drag; st.drag = null;
+          if (d && Math.abs(d.x1 - d.x0) > 8 && Math.abs(d.y1 - d.y0) > 8) {
+            const r = [Math.min(d.x0, d.x1) / W, Math.min(d.y0, d.y1) / H, Math.abs(d.x1 - d.x0) / W, Math.abs(d.y1 - d.y0) / H];
+            if (st.mode === 'crop') st.crop = r; else st.rects.push(r);
+          }
+          draw();
+        };
+        cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+        document.querySelectorAll('.rd-src').forEach(b => b.addEventListener('click', () => {
+          st.source = b.dataset.src;
+          const m = lsJson('redact_' + st.source, null);
+          st.rects = m ? m.rects || [] : []; st.crop = m ? m.crop || null : null; draw();
+        }));
+        document.querySelectorAll('.rd-mode').forEach(b => b.addEventListener('click', () => { st.mode = b.dataset.mode; draw(); }));
+        $('rd-undo').addEventListener('click', () => { if (st.mode === 'crop' && st.crop) st.crop = null; else st.rects.pop(); draw(); });
+        $('rd-clear').addEventListener('click', () => { st.rects = []; st.crop = null; draw(); });
+        $('rd-cancel').addEventListener('click', () => { closeModal(); });
+        $('rd-ok').addEventListener('click', () => {
+          lsJsonSet('redact_' + st.source, { rects: st.rects, crop: st.crop });
+          lsJsonSet('redact_last_source', st.source);
+          // 用原圖解析度輸出
+          const oc = document.createElement('canvas');
+          const IW = img.width, IH = img.height;
+          const [cx, cy, cw, ch] = st.crop ? [st.crop[0] * IW, st.crop[1] * IH, st.crop[2] * IW, st.crop[3] * IH] : [0, 0, IW, IH];
+          oc.width = Math.round(cw); oc.height = Math.round(ch);
+          const o = oc.getContext('2d');
+          o.drawImage(img, cx, cy, cw, ch, 0, 0, cw, ch);
+          o.fillStyle = '#000';
+          st.rects.forEach(r => o.fillRect(r[0] * IW - cx, r[1] * IH - cy, r[2] * IW, r[3] * IH));
+          modalOnClose = null;
+          closeModal();
+          resolve(oc.toDataURL('image/jpeg', 0.85));
+        });
+        draw();
+      });
+    }
+
+    // ---------- 收據／訂單截圖 ----------
+    const receiptState = { images: [] }; // {raw, ready}
+    function setReceiptStatus(text, tone) {
+      const el = $('receipt-status');
+      if (!text) { el.classList.add('hidden'); return; }
+      el.classList.remove('hidden');
+      el.className = 'rounded-xl border px-3 py-2 text-xs ' + (tone === 'bad' ? 'bg-rose-50 border-rose-200 text-rose-700' : tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-sky-50 border-sky-200 text-sky-800');
+      el.textContent = text;
+    }
+    function renderReceiptThumbs() {
+      const box = $('receipt-thumbs');
+      box.innerHTML = receiptState.images.map((im, i) => `
+        <div class="relative">
+          <img src="${im.ready || im.raw}" class="w-20 h-28 object-cover rounded-lg border ${im.ready ? 'border-teal-400' : 'border-slate-200'}" alt="截圖 ${i + 1}" />
+          <button type="button" data-rc-edit="${i}" class="absolute bottom-1 left-1 right-1 text-[10px] rounded-md py-0.5 ${im.ready ? 'bg-teal-600 text-white' : 'bg-amber-400 text-slate-900'} font-semibold">${im.ready ? '已遮好' : '先遮個資'}</button>
+          <button type="button" data-rc-del="${i}" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-700 text-white text-[11px] leading-5">×</button>
+        </div>`).join('');
+      $('btn-receipt-run').disabled = !receiptState.images.length;
+      $('btn-receipt-run').textContent = receiptState.images.length ? `開始辨識（${receiptState.images.length} 張）` : '開始辨識';
+    }
+    async function addReceiptFiles(files) {
+      for (const f of files) {
+        if (receiptState.images.length >= 6) { showToast('一次最多 6 張'); break; }
+        try { receiptState.images.push({ raw: await compressImage(f, 1600), ready: null }); } catch (e) { showToast('有一張照片讀不到'); }
+      }
+      renderReceiptThumbs();
+      // 依序開啟塗黑畫面
+      for (let i = 0; i < receiptState.images.length; i++) {
+        if (receiptState.images[i].ready) continue;
+        const out = await openRedactor(receiptState.images[i].raw, lsJson('redact_last_source', 'shopee'));
+        if (out) receiptState.images[i].ready = out;
+        renderReceiptThumbs();
+        if (!out) break;
+      }
+    }
+    async function callScan(dataUrl, mode) {
+      const { data, error } = await sb.functions.invoke('scan-label', { body: { image: dataUrl.split(',')[1], mime: 'image/jpeg', mode } });
+      if (error) {
+        let msg = '';
+        try { msg = (await error.context.json()).error || ''; } catch (e) {}
+        if (!msg && /Failed to send|FunctionsFetchError/i.test(String(error.name || error.message))) msg = '後端辨識程式還沒部署，或網路不通';
+        throw new Error(msg || error.message || '辨識失敗');
+      }
+      return data;
+    }
+    async function runReceipt() {
+      if (!receiptState.images.length) return;
+      if (receiptState.images.some(im => !im.ready)) { showToast('還有截圖沒遮個資，請先點「先遮個資」'); return; }
+      setReceiptStatus(`辨識中，${receiptState.images.length} 張同時處理，約 5–15 秒…`, 'info');
+      $('btn-receipt-run').disabled = true;
+      const results = await Promise.allSettled(receiptState.images.map(im => callScan(im.ready, 'receipt')));
+      $('btn-receipt-run').disabled = false;
+      const ok = [], bad = [];
+      results.forEach((r, i) => r.status === 'fulfilled' ? ok.push(r.value) : bad.push(`第 ${i + 1} 張：${r.reason.message}`));
+      if (!ok.length) { setReceiptStatus('辨識失敗。' + bad.join('；'), 'bad'); return; }
+      const merged = { date: null, channel: null, order_total: null, items: [] };
+      ok.forEach(o => {
+        merged.date = merged.date || o.date || null;
+        merged.channel = merged.channel || o.channel || null;
+        merged.order_total = merged.order_total || o.order_total || null;
+        (o.items || []).forEach(it => {
+          if (!it || !it.name) return;
+          // 捲動截圖常常重疊：同名同金額只留一筆
+          if (merged.items.some(x => x.name === it.name && x.amount === it.amount)) return;
+          merged.items.push(it);
+        });
+      });
+      setReceiptStatus(bad.length ? `部分完成。${bad.join('；')}` : `讀到 ${merged.items.length} 個品項，請在確認表檢查`, bad.length ? 'bad' : 'ok');
+      if (!merged.items.length) { setReceiptStatus('沒有讀到品項，請換一張清楚一點的截圖', 'bad'); return; }
+      openReceiptConfirm(merged);
+    }
+    function guessMember(pid) {
+      if (pid) {
+        const s = db.schedules.find(x => x.product_id === pid && isEffectiveActive(x));
+        if (s && canWrite(member(s.member_id))) return s.member_id;
+      }
+      return (selfMember() || writableMembers()[0] || {}).id || '';
+    }
+    function openReceiptConfirm(rc) {
+      const self = selfMember();
+      const mOrder = ['宇', '爸', '媽', '昱'];
+      const ms = writableMembers().slice().sort((a, b) => (mOrder.indexOf(a.name) + 1 || 99) - (mOrder.indexOf(b.name) + 1 || 99));
+      const groups = db.pgroups || [];
+      const products = db.products.slice().sort((a, b) => String(a.brand).localeCompare(String(b.brand), 'zh-Hant'));
+      const rows = rc.items.map(it => {
+        const m = matchProduct(it.name, it.qty_per_bottle);
+        return { name: it.name, pid: m ? m.id : '', who: guessMember(m && m.id), pitem: '', bottles: Number(it.bottles) || 1, per: Number(it.qty_per_bottle) || (m ? pillsOf(m) : '') || '', amount: Number(it.amount) || 0, payer: self ? self.id : '' };
+      });
+      const chOpts = c => CHANNELS.map(x => `<option ${x === c ? 'selected' : ''}>${esc(x)}</option>`).join('');
+      const ch = CHANNELS.includes(rc.channel) ? rc.channel : (rc.channel === '蝦皮' ? '蝦皮' : '其他');
+      const rowHtml = (r, i) => {
+        const isProxy = String(r.who).startsWith('g:');
+        const gid = isProxy ? r.who.slice(2) : null;
+        const pitems = gid ? db.pitems.filter(x => x.group_id === gid) : [];
+        return `<div class="rc-row rounded-xl border border-slate-200 p-3 space-y-2" data-i="${i}">
+          <div class="flex items-start justify-between gap-2">
+            <input data-f="name" value="${esc(r.name)}" class="flex-1 min-w-0 text-sm font-semibold border border-slate-200 rounded-lg px-2 py-1.5" />
+            <button type="button" data-rc-remove="${i}" class="shrink-0 text-xs text-rose-600 px-2 py-1.5">刪掉</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-[11px] text-slate-500 col-span-2">給誰
+              <select data-f="who" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">
+                <optgroup label="家人">${ms.map(m => `<option value="${m.id}" ${r.who === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</optgroup>
+                ${groups.length ? `<optgroup label="代購">${groups.map(g => `<option value="g:${g.id}" ${r.who === 'g:' + g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</optgroup>` : ''}
+              </select>
+            </label>
+            ${isProxy ? `<label class="text-[11px] text-slate-500 col-span-2">代購品項
+              <select data-f="pitem" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">
+                <option value="">（新增品項，用上面的品名）</option>
+                ${pitems.map(x => `<option value="${x.id}" ${r.pitem === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+              </select></label>` : `<label class="text-[11px] text-slate-500 col-span-2">對應品項
+              <select data-f="pid" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">
+                <option value="">（新品項，用上面的品名）</option>
+                ${products.map(p => `<option value="${p.id}" ${r.pid === p.id ? 'selected' : ''}>${esc(p.brand)}${pillsOf(p) ? `（${pillsOf(p)} 顆）` : ''}</option>`).join('')}
+              </select></label>
+            <label class="text-[11px] text-slate-500 col-span-2">誰付錢
+              <select data-f="payer" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">
+                <option value="">吃的人自己付</option>
+                ${ms.map(m => `<option value="${m.id}" ${r.payer === m.id ? 'selected' : ''}>${esc(m.name)} 付</option>`).join('')}
+              </select></label>`}
+            <label class="text-[11px] text-slate-500">瓶數<input data-f="bottles" type="number" min="1" step="1" value="${r.bottles}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">每瓶顆數<input data-f="per" type="number" min="1" step="1" value="${r.per}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500 col-span-2">金額 NT$（這個品項小計）<input data-f="amount" type="number" min="0" step="1" value="${r.amount}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+          </div>
+          <div data-warn class="text-[11px] text-rose-600 font-semibold"></div>
+        </div>`;
+      };
+      const render = () => {
+        $('rc-rows').innerHTML = rows.map(rowHtml).join('') || '<div class="text-xs text-slate-400">沒有品項</div>';
+        check();
+      };
+      const check = () => {
+        const date = $('rc-date').value;
+        document.querySelectorAll('.rc-row').forEach(el => {
+          const r = rows[Number(el.dataset.i)];
+          let w = '';
+          if (r.who && !String(r.who).startsWith('g:') && r.pid) {
+            const dup = db.purchases.some(x => x.product_id === r.pid && x.ordered_at === date && Math.abs(purchaseTotal(x) - r.amount) < 2);
+            if (dup) w = '可能重複：這一天已經記過同一品項、同金額';
+          }
+          if (String(r.who).startsWith('g:') && r.pitem) {
+            const dup = db.ppurchases.some(x => x.item_id === r.pitem && x.bought_on === date && Math.abs(Number(x.amount) - r.amount) < 2);
+            if (dup) w = '可能重複：這一天已經記過同一品項、同金額';
+          }
+          if (!r.amount) w = (w ? w + '；' : '') + '金額是 0，請確認';
+          el.querySelector('[data-warn]').textContent = w;
+        });
+        const sum = rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+        const tot = Number($('rc-total').value) || 0;
+        $('rc-sum').innerHTML = `品項合計 <b>${money(sum)}</b>${tot ? `，訂單實付 <b>${money(tot)}</b>${Math.abs(sum - tot) >= 2 ? ` <span class="text-rose-600 font-semibold">差 ${money(Math.abs(sum - tot))}（運費、折扣或漏讀，請調整金額）</span>` : ' <span class="text-emerald-600 font-semibold">對得上</span>'}` : ''}`;
+      };
+      openModal('確認這筆訂單', `
+        <div class="space-y-3">
+          <div class="grid grid-cols-2 gap-2">
+            <label class="text-[11px] text-slate-500">下單日<input id="rc-date" type="date" value="${esc(rc.date || todayStr())}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">到貨日（空白 = 還沒到）<input id="rc-arr" type="date" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+            <label class="text-[11px] text-slate-500">通路<select id="rc-ch" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5">${chOpts(ch)}</select></label>
+            <label class="text-[11px] text-slate-500">訂單實付 NT$<input id="rc-total" type="number" min="0" value="${rc.order_total || ''}" class="mt-0.5 w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" /></label>
+          </div>
+          <div id="rc-rows" class="space-y-2"></div>
+          <div id="rc-sum" class="text-xs text-slate-700"></div>
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
+            <button type="button" id="rc-save" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">全部存入</button>
+          </div>
+        </div>`, true);
+      render();
+      const onEdit = e => {
+        const el = e.target.closest('[data-f]'); if (!el) return;
+        const r = rows[Number(e.target.closest('.rc-row').dataset.i)];
+        const f = el.dataset.f;
+        r[f] = ['bottles', 'per', 'amount'].includes(f) ? Number(el.value) || 0 : el.value;
+        if (f === 'who') { r.pitem = ''; render(); return; }
+        if (f === 'pid' && el.value) { const p = prod(el.value); if (p && pillsOf(p)) { r.per = pillsOf(p); render(); return; } }
+        check();
+      };
+      $('rc-rows').addEventListener('input', onEdit);
+      $('rc-rows').addEventListener('change', onEdit);
+      $('rc-rows').addEventListener('click', e => {
+        const b = e.target.closest('[data-rc-remove]'); if (!b) return;
+        rows.splice(Number(b.dataset.rcRemove), 1); render();
+      });
+      ['rc-date', 'rc-total'].forEach(id => $(id).addEventListener('input', check));
+      $('rc-save').addEventListener('click', async () => {
+        const date = $('rc-date').value || null, arr = $('rc-arr').value || null, chv = $('rc-ch').value;
+        if (!rows.length) { closeModal(); return; }
+        if (rows.some(r => !r.who)) { showToast('每一列都要選給誰'); return; }
+        if (rows.some(r => !r.name.trim())) { showToast('品名不能空白'); return; }
+        $('rc-save').disabled = true; $('rc-save').textContent = '存入中…';
+        let done = 0; const errs = [];
+        for (const r of rows) {
+          const bottles = Math.max(1, Number(r.bottles) || 1), amount = Math.round(Number(r.amount) || 0), per = Number(r.per) || 0;
+          try {
+            if (String(r.who).startsWith('g:')) {
+              let itemId = r.pitem;
+              if (!itemId) {
+                const { data, error } = await sb.from('proxy_items').insert({ group_id: r.who.slice(2), name: r.name.trim(), unit: '顆', dose: 1, every_days: 1, lead_days: 14 }).select().single();
+                if (error) throw error; itemId = data.id;
+              }
+              const { error } = await sb.from('proxy_purchases').insert({ item_id: itemId, bought_on: date, arrival_date: arr, count: per ? bottles * per : bottles, amount, channel: chv });
+              if (error) throw error;
+            } else {
+              let pid = r.pid;
+              if (!pid) {
+                const { data, error } = await sb.from('products').insert({ brand: r.name.trim(), category: '', ingredient: '', qty_per_bottle: per || null, lead_days: 14, bottle_price: Math.round(amount / bottles), owner_rule: '' }).select().single();
+                if (error) throw error; pid = data.id;
+              }
+              const row = { member_id: r.who, product_id: pid, qty: bottles, paid_unit_price: Math.round(amount / bottles * 100) / 100, channel: chv, ordered_at: date, arrived_at: arr };
+              if (r.payer && r.payer !== r.who) row.paid_by = r.payer;
+              const { error } = await sb.from('purchases').insert(row);
+              if (error) throw error;
+            }
+            done++;
+          } catch (e) { errs.push(`${r.name}：${e.message}`); }
+        }
+        closeModal();
+        await loadAll(); renderCurrent();
+        receiptState.images = []; renderReceiptThumbs(); setReceiptStatus('');
+        showToast(errs.length ? `存了 ${done} 筆，${errs.length} 筆失敗：${errs.join('；')}` : `已存入 ${done} 筆`);
+      });
+    }
+    function setScanMode(mode) {
+      ui.scanMode = mode;
+      document.querySelectorAll('[data-scan-mode]').forEach(b => b.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold border ' + (b.dataset.scanMode === mode ? 'bg-teal-600 text-white border-teal-600' : 'bg-slate-50 text-slate-600 border-slate-200'));
+      $('scan-label-pane').classList.toggle('hidden', mode !== 'label');
+      $('scan-receipt-pane').classList.toggle('hidden', mode !== 'receipt');
+    }
+
+    // ==========================================
     // 15. 彈出視窗
     // ==========================================
-    function openModal(title, html) {
+    let modalOnClose = null;
+    function openModal(title, html, wide) {
+      modalOnClose = null;
+      $('modal-card').classList.toggle('max-w-lg', !wide);
+      $('modal-card').classList.toggle('max-w-2xl', !!wide);
       $('modal-title').textContent = title;
       $('modal-body').innerHTML = html;
       $('modal-backdrop').classList.remove('hidden');
       $('modal-body').querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeModal));
       lucide.createIcons();
     }
-    function closeModal() { $('modal-backdrop').classList.add('hidden'); }
+    function closeModal() {
+      $('modal-backdrop').classList.add('hidden');
+      const f = modalOnClose; modalOnClose = null;
+      if (f) f();
+    }
 
     // ==========================================
     // 16. 事件
@@ -2915,6 +3532,22 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 
       // 拍照
       $('camera-input').addEventListener('change', e => { if (e.target.files[0]) handlePhotoSelected(e.target.files[0]); });
+      document.querySelectorAll('[data-scan-mode]').forEach(b => b.addEventListener('click', () => setScanMode(b.dataset.scanMode)));
+      setScanMode('label');
+      $('receipt-input').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addReceiptFiles(fs); });
+      $('receipt-thumbs').addEventListener('click', async e => {
+        const ed = e.target.closest('[data-rc-edit]'), del = e.target.closest('[data-rc-del]');
+        if (del) { receiptState.images.splice(Number(del.dataset.rcDel), 1); renderReceiptThumbs(); return; }
+        if (ed) {
+          const im = receiptState.images[Number(ed.dataset.rcEdit)];
+          const out = await openRedactor(im.raw, lsJson('redact_last_source', 'shopee'));
+          if (out) im.ready = out;
+          renderReceiptThumbs();
+        }
+      });
+      $('btn-receipt-run').addEventListener('click', runReceipt);
+      ['form-member', 'form-existing-select'].forEach(id => $(id).addEventListener('change', () => renderCompare()));
+      ['form-price', 'form-bottles', 'form-per-bottle'].forEach(id => $(id).addEventListener('input', () => renderCompare()));
       $('btn-reparse-ocr').addEventListener('click', () => { const t = $('ocr-raw-text').value.trim(); if (!t) { showToast('請先貼上瓶身文字'); return; } applyPastedText(t); });
       $('btn-clear-scan').addEventListener('click', clearScan);
       $('form-member').addEventListener('change', () => { fillProductSelect(); updateFormPreview(); });
