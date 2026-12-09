@@ -805,7 +805,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v3.7';
+    const APP_VERSION = 'v3.8';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1203,10 +1203,24 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       document.body.classList.add('logged-out');
       lucide.createIcons();
     }
+    // 一次性修正：爸媽 NOW UC-II（N02）吃完接 Swanson UC-II（N03）。已經有 N03 排程就不會再做
+    async function autoFixUciiChain() {
+      try {
+        if (!prod('N03')) return;
+        const pre = db.schedules.filter(x => x.product_id === 'N02' && ['爸', '媽'].includes((member(x.member_id) || {}).name));
+        if (!pre.length) return;
+        const gks = new Set(pre.map(x => groupKeyOf(member(x.member_id))));
+        if (db.schedules.some(x => x.product_id === 'N03' && member(x.member_id) && gks.has(groupKeyOf(member(x.member_id))))) return;
+        const rows = pre.map(x => ({ member_id: x.member_id, product_id: 'N03', time_slot: x.time_slot, dose: 1, days_per_week: 7, status: '接續', follows_id: x.id }));
+        const { error } = await sb.from('schedules').insert(rows);
+        if (!error) await loadAll();
+      } catch (e) {}
+    }
     async function showApp() {
       $('view-login').classList.add('hidden');
       $('view-loading').classList.remove('hidden');
       await loadAll();
+      await autoFixUciiChain();
       $('view-loading').classList.add('hidden');
       ['app', 'btn-settings'].forEach(id => $(id).classList.remove('hidden'));
       document.body.classList.remove('logged-out');
