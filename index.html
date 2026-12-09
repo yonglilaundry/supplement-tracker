@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>保健食品管家</title>
   <link rel="icon" href="icons/icon-192.png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
@@ -408,6 +408,12 @@
 input, select, textarea { min-width: 0; max-width: 100%; }
 input[type=date] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-height: 2.4rem; line-height: 1.2; }
 input[type=date]::-webkit-date-and-time-value { text-align: left; }
+
+/* iPhone 底部橫條（Home 指示條）留空，避免按鈕被壓到 */
+#mobile-nav { padding-bottom: calc(0.375rem + env(safe-area-inset-bottom)); }
+body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+@media (min-width: 768px) { body { padding-bottom: 2.5rem; } }
+#modal-backdrop { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
   </style>
 </head>
 <body class="min-h-screen pb-24 md:pb-10 logged-out">
@@ -779,7 +785,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v2.6';
+    const APP_VERSION = 'v2.7';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1861,16 +1867,18 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     }
     async function handlePhotoSelected(file) {
       try {
-        currentPhotoDataUrl = await compressImage(file, 1280);
+        currentPhotoDataUrl = await compressImage(file, 1024);
         $('photo-placeholder').classList.add('hidden');
         $('photo-preview-wrap').classList.remove('hidden');
         $('photo-preview').src = currentPhotoDataUrl;
       } catch (e) { showToast('無法讀取照片，請換一張'); return; }
-      setAiStatus('AI 辨識中，約 5–10 秒…', 'info');
+      const t0 = Date.now();
+      const tick = () => setAiStatus(`AI 辨識中… ${Math.round((Date.now() - t0) / 1000)} 秒`, 'info');
+      tick(); const timer = setInterval(tick, 1000);
       lastLabel = null; renderCompare();
       try {
-        const d = await callScan(currentPhotoDataUrl, 'label');
-        const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(x => x && x.name) : [];
+        const d = await callScan(currentPhotoDataUrl, 'label').finally(() => clearInterval(timer));
+        const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(x => x && x.name && !NOT_INGREDIENT.test(x.name)) : [];
         lastLabel = { brand: d.brand || '', category: d.category || '', qty_per_bottle: Number(d.qty_per_bottle) || null, serving_size: Number(d.serving_size) || 1, price: Number(d.price) || null, ingredients_json: ings };
         if (d.brand) $('form-brand').value = d.brand;
         if (d.category && !$('form-category').value) $('form-category').value = d.category;
@@ -1888,7 +1896,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         if (match) { $('form-existing-select').value = match.id; onSelectExistingProduct(match.id); }
         updateFormPreview();
         renderCompare();
-        setAiStatus('已帶入辨識結果' + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。下面有成分比對，請檢查後填金額。', 'ok');
+        setAiStatus(`已帶入辨識結果（${Math.round((Date.now() - t0) / 1000)} 秒）` + (match ? `，對到既有品項「${match.brand}」` : '，是新品項') + '。下面有成分比對，請檢查後填金額。', 'ok');
       } catch (err) {
         setAiStatus('AI 辨識失敗：' + err.message + '。可以手動填寫。', 'bad');
       }
@@ -2924,7 +2932,44 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
       else return null;
       return target === 'mg' ? mg : mg * 1000;
     }
-    function ingOf(p) { return Array.isArray(p?.ingredients_json) ? p.ingredients_json : []; }
+    const NOT_INGREDIENT = /^\s*(calories|calories from fat|protein|total fat|saturated fat|total carbohydrates?|carbohydrates?|dietary fiber|total sugars?|sugars?|cholesterol|熱量|蛋白質|脂肪|飽和脂肪|碳水化合物|糖)\b/i;
+    function ingOf(p) { return Array.isArray(p?.ingredients_json) ? p.ingredients_json.filter(i => i && !NOT_INGREDIENT.test(i.name)) : []; }
+    // 把含量換成同一種單位：質量統一成 mg；IU 依成分換算（D、A、E）；換不了回傳 null
+    function toMgAmount(name, amount, unit) {
+      const a = Number(amount);
+      if (amount === null || amount === undefined || amount === '' || !isFinite(a)) return null;
+      const u = String(unit || '').toLowerCase().replace(/\s/g, '');
+      if (/^(mg|毫克)/.test(u)) return a;
+      if (/^(mcg|μg|µg|ug|微克)/.test(u)) return a / 1000;
+      if (/^(g|克|公克)$/.test(u)) return a * 1000;
+      if (u === 'iu') {
+        const k = nutrientKey(name);
+        if (k === 'vitD') return a / 40 / 1000;
+        if (k === 'vitA') return a * 0.3 / 1000;
+        if (k === 'vitE') return a * 0.67;
+      }
+      return null;
+    }
+    function niceMass(mg, name) {
+      if (mg === null) return null;
+      const k = nutrientKey(name);
+      const r = v => (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString('zh-TW');
+      if (k === 'vitD') return `${r(mg * 1000)} mcg（${Math.round(mg * 40000).toLocaleString('zh-TW')} IU）`;
+      if (mg >= 1000) return `${r(mg / 1000)} g`;
+      if (mg < 1) return `${r(mg * 1000)} mcg`;
+      return `${r(mg)} mg`;
+    }
+    const UNIT_HELP = `<details class="text-[11px] text-slate-600 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5">
+        <summary class="cursor-pointer font-semibold text-slate-700">單位怎麼換算？</summary>
+        <ul class="list-disc pl-4 pt-1 space-y-0.5 leading-relaxed">
+          <li>1 g（公克）＝ 1,000 mg（毫克）；1 mg ＝ 1,000 mcg（微克，也寫 μg、ug）。mg 和 mcg 差 1,000 倍，看標示要注意。</li>
+          <li>維生素 D：1 mcg ＝ 40 IU。例如 25 mcg ＝ 1,000 IU；每日上限 50 mcg ＝ 2,000 IU。</li>
+          <li>維生素 A：1 IU 約 0.3 mcg（來自β-胡蘿蔔素時會不同）。</li>
+          <li>維生素 E：1 IU 約 0.67 mg（天然型）或 0.45 mg（合成型）。</li>
+          <li>鈣、鎂、鋅這類礦物質看「元素」含量。例如「Zinc 30 mg（from 150 mg Zinc Bisglycinate）」算 30 mg，不是 150 mg。</li>
+          <li>App 會自動換算後再比較和算上限，你不用自己算。</li>
+        </ul>
+      </details>`;
     function servingOf(p) { return Number(p?.serving_size) || 1; }
 
     // 某人目前每天吃到的成分：{ ul: {key: {total, parts:[{name, amt}] , unknown:[]}}, same: {name: [產品…]} }
@@ -2986,6 +3031,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
       return `${rows || '<div class="text-xs text-slate-400">目前的產品都還沒有成分資料</div>'}
         ${dupHtml}
         ${r.missing.length ? `<div class="text-[11px] text-slate-400 pt-1">還沒有成分資料：${r.missing.map(esc).join('、')}</div>` : ''}
+        <div class="pt-2">${UNIT_HELP}</div>
         <div class="text-[10px] text-slate-400 pt-1 leading-relaxed">${UL_SOURCE}以有吃的那天計算（例如一週吃三天的 B 群，算吃的那天），不含「偶爾吃」的項目。</div>`;
     }
     function renderIntakeCard() {
@@ -3042,8 +3088,9 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         const i = ingOf(p).find(x => sameKey(x.name) === k);
         if (!i) return '<span class="text-slate-300">—</span>';
         if (i.amount === null || i.amount === undefined) return '<span class="text-slate-500">有（未標量）</span>';
-        const pp = perPill(p, i);
-        return `${num1(i.amount)} ${esc(i.unit || '')}${servingOf(p) > 1 ? `<div class="text-[10px] text-slate-400">每顆 ${num1(pp)}</div>` : ''}`;
+        const mg = toMgAmount(i.name, i.amount, i.unit);
+        if (mg === null) return `${num1(i.amount)} ${esc(i.unit || '')}${servingOf(p) > 1 ? `<div class="text-[10px] text-slate-400">每顆 ${num1(perPill(p, i))} ${esc(i.unit || '')}</div>` : ''}`;
+        return `${esc(niceMass(mg, i.name))}${servingOf(p) > 1 ? `<div class="text-[10px] text-slate-400">每顆 ${esc(niceMass(mg / servingOf(p), i.name))}</div>` : ''}`;
       };
       const newPrice = Number($('form-price').value) || Number(L.price) || 0;
       const newBottles = Number($('form-bottles').value) || 1;
@@ -3058,9 +3105,12 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
         names.forEach(({ k, name }) => {
           const a = ingOf(L).find(x => sameKey(x.name) === k), b = ingOf(p).find(x => sameKey(x.name) === k);
           if (a && b && a.amount != null && b.amount != null) {
-            const pa = perPill(L, a), pb = perPill(p, b);
-            const ua = String(a.unit || '').toLowerCase(), ub = String(b.unit || '').toLowerCase();
-            if (ua === ub && pb > 0 && Math.abs(pa - pb) / pb > 0.15) notes.push(`${tag}每顆 ${name} ${pa > pb ? '比較多' : '比較少'}（${num1(pa)} vs ${num1(pb)} ${a.unit}）。`);
+            const ma = toMgAmount(a.name, a.amount, a.unit), mb = toMgAmount(b.name, b.amount, b.unit);
+            if (ma !== null && mb !== null && mb > 0) {
+              const pa = ma / servingOf(L), pb = mb / servingOf(p);
+              if (Math.abs(pa - pb) / pb > 0.15) notes.push(`${tag}每顆 ${name} ${pa > pb ? '比較多' : '比較少'}（${niceMass(pa, a.name)} vs ${niceMass(pb, b.name)}）。`);
+              else if (servingOf(p) !== servingOf(L) || ma !== mb) notes.push(`${tag}每顆 ${name} 差不多（${niceMass(pa, a.name)}）。`);
+            }
           }
         });
         const FORMS = ['bisglycinate', 'glycinate', 'gluconate', 'citrate', 'oxide', 'picolinate', 'carbonate', 'malate', 'threonate', 'chelate', 'sulfate', 'aspartate', 'orotate', 'ubiquinol', 'ubiquinone', 'triglyceride', 'ethyl ester'];
@@ -3098,6 +3148,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
           </table>
         </div>
         <ul class="text-xs text-slate-700 space-y-1 list-disc pl-4">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+        ${UNIT_HELP}
         ${m ? `<div class="pt-2 border-t border-slate-100">
           <div class="text-xs font-bold text-slate-700 mb-1">如果 ${esc(m.name)} 每天吃一份${replaced ? '（取代同一品項，不重複計算）' : ''}</div>
           <div class="divide-y divide-slate-100">${intakeHtml(m, extra)}</div>
@@ -3223,7 +3274,7 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     async function addReceiptFiles(files) {
       for (const f of files) {
         if (receiptState.images.length >= 6) { showToast('一次最多 6 張'); break; }
-        try { receiptState.images.push({ raw: await compressImage(f, 1600), ready: null }); } catch (e) { showToast('有一張照片讀不到'); }
+        try { receiptState.images.push({ raw: await compressImage(f, 1400), ready: null }); } catch (e) { showToast('有一張照片讀不到'); }
       }
       renderReceiptThumbs();
       // 依序開啟塗黑畫面
@@ -3248,9 +3299,12 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
     async function runReceipt() {
       if (!receiptState.images.length) return;
       if (receiptState.images.some(im => !im.ready)) { showToast('還有截圖沒遮個資，請先點「先遮個資」'); return; }
-      setReceiptStatus(`辨識中，${receiptState.images.length} 張同時處理，約 5–15 秒…`, 'info');
+      const t0 = Date.now();
+      const tick = () => setReceiptStatus(`辨識中，${receiptState.images.length} 張同時處理… ${Math.round((Date.now() - t0) / 1000)} 秒`, 'info');
+      tick(); const timer = setInterval(tick, 1000);
       $('btn-receipt-run').disabled = true;
       const results = await Promise.allSettled(receiptState.images.map(im => callScan(im.ready, 'receipt')));
+      clearInterval(timer);
       $('btn-receipt-run').disabled = false;
       const ok = [], bad = [];
       results.forEach((r, i) => r.status === 'fulfilled' ? ok.push(r.value) : bad.push(`第 ${i + 1} 張：${r.reason.message}`));
