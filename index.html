@@ -842,7 +842,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v4.8';
+    const APP_VERSION = 'v4.9';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -2264,16 +2264,47 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         $('paste-box').classList.remove('hidden');
       }
     }
+    // 比對前先過兩關：品牌（名稱第一個英文字）要出現在文字裡、每瓶顆數要一樣（兩邊都有讀到時）
+    function brandWordOf(name) { const w = String(name || '').trim().split(/[\s,，]+/)[0].toLowerCase(); return /^[a-z][a-z'’.\-]{2,}$/.test(w) ? w.replace(/’/g, "'") : ''; }
+    function qtyInName(name) { const m = String(name || '').match(/(\d{2,4})\s*(?:粒|顆|錠|capsules?|caps|softgels?|tablets?)/i); return m ? Number(m[1]) : 0; }
+    function passGates(text, name, pills, qty) {
+      const bw = brandWordOf(name);
+      if (bw && !text.toLowerCase().replace(/’/g, "'").includes(bw)) return false;
+      if (qty && pills && Number(qty) !== Number(pills)) return false;
+      return true;
+    }
     function matchProduct(text, qty) {
       const lower = text.toLowerCase();
       let best = null, bestHits = 0;
       db.products.forEach(p => {
+        if (!passGates(text, p.brand, pillsOf(p), qty)) return;
         const STOP = ['now', 'foods', 'food', "doctor's", 'doctors', 'best', 'sports', 'research', "nature's", 'natures', 'way', 'life', 'extension', 'california', 'gold', 'nutrition', 'jarrow', 'formulas', 'solgar', 'nutricost', 'codeage', 'swanson', 'iherb', 'capsules', 'softgels', 'tablets', 'veggie', 'plus', 'with', 'and', 'the'];
         const tokens = p.brand.toLowerCase().split(/[\s()（）,，、+＋&]+/).filter(t => t.length >= 3 && !STOP.includes(t) && !/^\d/.test(t));
         const hits = tokens.filter(t => lower.includes(t)).length;
         const ok = hits >= 2 || (hits === 1 && (tokens.length <= 2 || (qty && pillsOf(p) === qty)));
         const bonus = qty && pillsOf(p) === qty ? 1 : 0;
         if (ok && hits + bonus > bestHits) { best = p; bestHits = hits + bonus; }
+      });
+      return best;
+    }
+    // 收據用：家人品項和代購品項一起比，回傳分數最高的
+    function matchAny(text, qty) {
+      const lower = text.toLowerCase();
+      const STOP = ['now', 'foods', 'food', 'vitamins', 'vitamin', 'california', 'gold', 'nutrition', 'veggie', 'capsules', 'softgels', 'tablets'];
+      const score = name => {
+        const tokens = String(name).toLowerCase().split(/[\s()（）,，、+＋&]+/).filter(t => t.length >= 3 && !STOP.includes(t) && !/^\d/.test(t));
+        return tokens.filter(t => lower.includes(t)).length;
+      };
+      let best = null;
+      const p = matchProduct(text, qty);
+      if (p) best = { kind: 'family', p, s: score(p.brand) + (qty && pillsOf(p) === Number(qty) ? 1 : 0) };
+      (db.pitems || []).forEach(it => {
+        const pills = qtyInName(it.name);
+        if (!passGates(text, it.name, pills, qty)) return;
+        const s0 = score(it.name);
+        if (s0 < 2) return;
+        const s1 = s0 + (qty && pills === Number(qty) ? 1 : 0);
+        if (!best || s1 > best.s) best = { kind: 'proxy', item: it, s: s1 };
       });
       return best;
     }
@@ -4114,8 +4145,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       // 品項加總和訂單總額差太多（超過 15%）→ 自動用精準模式再讀一次
       const sum = merged.items.reduce((a, it) => a + (Number(it.amount) || 0), 0);
       const tot = Number(merged.order_total) || 0;
-      if (quality !== 'high' && !bad.length && tot > 0 && sum > 0 && Math.abs(sum - tot) / tot > 0.15) {
-        setReceiptStatus(`品項加總 $${Math.round(sum)} 和總額 $${Math.round(tot)} 差比較多，改用精準模式再讀一次…`, 'info');
+      const missing = merged.items.some(it => !(Number(it.amount) > 0) || !(Number(it.bottles) > 0));
+      if (quality !== 'high' && !bad.length && (missing || (tot > 0 && sum > 0 && Math.abs(sum - tot) / tot > 0.15))) {
+        setReceiptStatus(missing ? '有品項沒讀到數量或金額，改用精準模式再讀一次…' : `品項加總 $${Math.round(sum)} 和總額 $${Math.round(tot)} 差比較多，改用精準模式再讀一次…`, 'info');
         return runReceipt('high');
       }
       setReceiptStatus(bad.length ? `部分完成。${bad.join('；')}` : `讀到 ${merged.items.length} 個品項，請在確認表檢查`, bad.length ? 'bad' : 'ok');
@@ -4136,7 +4168,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const groups = db.pgroups || [];
       const products = db.products.slice().sort((a, b) => String(a.brand).localeCompare(String(b.brand), 'zh-Hant'));
       const rows = rc.items.map(it => {
-        const m = matchProduct(it.name, it.qty_per_bottle);
+        const hit = matchAny(it.name, it.qty_per_bottle);
+        if (hit && hit.kind === 'proxy') {
+          return { name: it.name, pid: '', who: 'g:' + hit.item.group_id, pitem: hit.item.id, bottles: Number(it.bottles) || 1, per: Number(it.qty_per_bottle) || qtyInName(hit.item.name) || '', amount: Number(it.amount) || 0, payer: self ? self.id : '' };
+        }
+        const m = hit ? hit.p : null;
         return { name: it.name, pid: m ? m.id : '', who: guessMember(m && m.id), pitem: '', bottles: Number(it.bottles) || 1, per: Number(it.qty_per_bottle) || (m ? pillsOf(m) : '') || '', amount: Number(it.amount) || 0, payer: self ? self.id : '' };
       });
       const chOpts = c => CHANNELS.map(x => `<option ${x === c ? 'selected' : ''}>${esc(x)}</option>`).join('');
