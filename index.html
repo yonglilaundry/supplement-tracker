@@ -842,7 +842,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v4.9';
+    const APP_VERSION = 'v5.0';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1288,8 +1288,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       document.body.classList.remove('logged-out');
       switchTab(ui.tab);
       // 有開通知的手機：確認訂閱還在，並更新每個品項的吃完日
-      if (lsGet('push_on') === '1') {
-        currentPushSub().then(sub => { if (!sub) lsSet('push_on', ''); else syncReminderPlan(); }).catch(() => {});
+      if (lsGet('push_on') === '1' || lsGet('widget_on') === '1') {
+        currentPushSub().then(sub => { if (!sub) lsSet('push_on', ''); }).catch(() => {}).finally(() => syncReminderPlan());
       }
     }
 
@@ -3416,6 +3416,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           </div>
         </div>
         <div class="pt-2 border-t border-slate-100 space-y-2">
+          <div class="text-xs font-bold text-slate-700">iPhone 小工具（Scriptable）</div>
+          <p class="text-[11px] text-slate-500 leading-relaxed">桌面顯示 30 天內要補的品項。按下面的按鈕複製程式，貼到 Scriptable 新增的 script。</p>
+          <button id="btn-widget" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold">建立小工具（複製程式）</button>
+        </div>
+        <div class="pt-2 border-t border-slate-100 space-y-2">
           <div class="text-xs font-bold text-slate-700">匯出</div>
           <button id="btn-export-all-ics" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 flex items-center justify-center gap-1.5"><i data-lucide="calendar-plus" class="w-4 h-4"></i>匯出全部補貨提醒到行事曆（.ics）</button>
           <button id="btn-export-csv" class="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i>匯出全部購買紀錄（CSV，含代購）</button>
@@ -3426,6 +3431,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       refreshPushUi();
       $('btn-push-toggle').addEventListener('click', togglePush);
       $('btn-push-test').addEventListener('click', testPush);
+      $('btn-widget').addEventListener('click', makeWidget);
       $('btn-export-all-ics').addEventListener('click', () => {
         const list = allReminderItems().filter(x => x.status !== 'paused' && x.remindDate);
         if (!list.length) { showToast('目前沒有可以排提醒的品項'); return; }
@@ -3511,8 +3517,43 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       refreshPushUi();
     }
     // 把「每個品項哪天吃完」寫到後端，每天 12:30 由後端比對後送通知
+    // ---------- iPhone 小工具（Scriptable）----------
+    const WIDGET_SCRIPT = "// 保健食品管家：桌面小工具（Scriptable，中、小尺寸都可以）\n// 金鑰是你帳號專屬的，請不要傳給別人。\nconst TOKEN = \"__TOKEN__\";\nconst API = \"__API__\";\nconst APP = \"https://yonglilaundry.github.io/supplement-tracker/\";\n\nconst dyn = (l, d) => Color.dynamic(new Color(l), new Color(d));\nconst C = {\n  bg: dyn(\"#FBF6EE\", \"#2A211B\"), text: dyn(\"#4A2A12\", \"#F3E9DD\"), sub: dyn(\"#8C6E55\", \"#BFA98F\"),\n  bar: { red: new Color(\"#D9582F\"), yellow: new Color(\"#E0A12B\"), green: new Color(\"#5E9A2E\") },\n  acc: { red: dyn(\"#C2401A\", \"#FF8A63\"), yellow: dyn(\"#A86A06\", \"#F2C25A\"), green: dyn(\"#3E7A1E\", \"#9CD06A\") },\n};\nconst AV = { \"宇\": [\"#F5C4B3\", \"#7A2E14\"], \"爸媽\": [\"#C9E3A6\", \"#2F5310\"], \"昱\": [\"#D4D2F7\", \"#3C3489\"] };\nconst avColor = o => AV[o] || [\"#EDE3D6\", \"#6B4A2E\"];\nconst lvOf = d => d <= 7 ? \"red\" : d <= 14 ? \"yellow\" : \"green\";\n\n// 小尺寸用短名稱：拿掉品牌、顆數、劑量、括號\nconst BRANDS = [\"California Gold Nutrition\", \"California Gold Nutrion\", \"NOW Foods\", \"Now Foods\", \"Now sports\", \"NOW\", \"Now\", \"Swanson Vitamins\", \"Swanson\", \"Doctor's Best\", \"Sports Research\", \"Nutricost\", \"Jarrow Formulas\", \"Jarrow\", \"Life Extension\", \"Nature's Way\", \"Solgar\", \"OmegaVia\", \"Thorne\", \"Lake Avenue Nutrition\", \"達摩本草\", \"萊萃美\"];\nfunction shortName(s) {\n  let t = String(s || \"\").replace(/[（(].*?[）)]/g, \" \");\n  for (const b of BRANDS) if (t.toLowerCase().startsWith(b.toLowerCase())) { t = t.slice(b.length); break; }\n  t = t.replace(/\\d+(\\.\\d+)?\\s*(粒|顆|錠|包|入|毫克|微克|mg|mcg|µg|ug|iu|ml|g)(?![A-Za-z])/gi, \" \").replace(/\\d+(\\.\\d+)?\\s*%/g, \" \").replace(/\\s+/g, \" \").trim();\n  if (t && t.length <= 9) return t;\n  const cjk = t.match(/[\\u4e00-\\u9fff][\\u4e00-\\u9fff＋+\\-A-Za-z0-9]*/g);\n  if (cjk && cjk.length) return cjk.sort((a, b) => b.length - a.length)[0];\n  const words = t.split(\" \").filter(Boolean);\n  return (words.length > 2 ? words.slice(-2).join(\" \") : words.join(\" \")) || s;\n}\n\nasync function load() {\n  const fm = FileManager.local(), path = fm.joinPath(fm.documentsDirectory(), \"supplement_widget.json\");\n  try {\n    const r = new Request(API + \"?t=\" + encodeURIComponent(TOKEN));\n    r.timeoutInterval = 15;\n    const d = await r.loadJSON();\n    if (d.error) throw new Error(d.error);\n    fm.writeString(path, JSON.stringify(d));\n    return { d, cached: false };\n  } catch (e) {\n    if (fm.fileExists(path)) return { d: JSON.parse(fm.readString(path)), cached: true };\n    return { d: null, err: String(e.message || e) };\n  }\n}\n// 用今天重算剩幾天（離線時用快取也準）\nfunction daysLeft(runOut) {\n  const tw = new Date(Date.now() + 8 * 3600e3);\n  const a = Date.UTC(tw.getUTCFullYear(), tw.getUTCMonth(), tw.getUTCDate());\n  const [y, m, d] = runOut.split(\"-\").map(Number);\n  return Math.round((Date.UTC(y, m - 1, d) - a) / 864e5);\n}\nfunction avatar(stack, owner, size) {\n  const [bg, fg] = avColor(owner);\n  const av = stack.addStack(); av.size = new Size(size, size); av.cornerRadius = size / 2; av.backgroundColor = new Color(bg); av.centerAlignContent();\n  av.addSpacer();\n  const t = av.addText((owner || \"?\").slice(0, 1)); t.font = Font.boldSystemFont(size * 0.5); t.textColor = new Color(fg);\n  av.addSpacer();\n}\n\nconst { d, cached, err } = await load();\nconst small = config.widgetFamily === \"small\";\nconst items = d ? (d.items || []).map(x => ({ ...x, days: daysLeft(x.run_out) })).filter(x => x.days <= 30).sort((a, b) => a.days - b.days) : [];\nconst soon = items.filter(x => x.days <= 14).length;\nconst level = items.length ? lvOf(items[0].days) : \"green\";\nconst showAv = new Set(items.map(x => x.owner)).size > 1;\n\nconst w = new ListWidget();\nw.backgroundColor = C.bg;\nw.url = APP;\nw.setPadding(0, 0, 0, 0);\nw.refreshAfterDate = new Date(Date.now() + 60 * 60e3);\n\n// 彩色標題列\nconst bar = w.addStack();\nbar.backgroundColor = d ? C.bar[level] : new Color(\"#8C6E55\");\nbar.setPadding(small ? 8 : 9, small ? 13 : 14, small ? 8 : 9, small ? 13 : 14);\nbar.centerAlignContent();\nconst tt = bar.addText(\"保健食品\"); tt.font = Font.boldSystemFont(13); tt.textColor = Color.white();\nbar.addSpacer();\nif (!small && d) { const s = bar.addText(soon ? `14 天內要補 ${soon} 樣` : \"近期不用補\"); s.font = Font.boldSystemFont(11); s.textColor = Color.white(); }\n\nconst body = w.addStack();\nbody.layoutVertically();\nbody.setPadding(small ? 6 : 8, small ? 13 : 14, 12, small ? 13 : 14);\n\nif (!d) {\n  body.addSpacer();\n  const e = body.addText(err || \"讀不到資料\"); e.font = Font.systemFont(11); e.textColor = C.acc.red;\n  body.addSpacer();\n} else if (!items.length) {\n  body.addSpacer();\n  const row = body.addStack(); row.addSpacer();\n  const ok = row.addText(small ? \"✓\\n全部充足\" : \"全部充足 ✓\"); ok.font = Font.boldSystemFont(small ? 15 : 17); ok.textColor = C.acc.green; ok.centerAlignText();\n  row.addSpacer();\n  body.addSpacer();\n} else if (small) {\n  const big = body.addStack(); big.bottomAlignContent(); big.spacing = 4;\n  const n = big.addText(String(soon || items.length)); n.font = Font.boldSystemFont(32); n.textColor = C.acc[level];\n  const u = big.addText(soon ? \"樣 14 天內要補\" : \"樣 30 天內要補\"); u.font = Font.boldSystemFont(11); u.textColor = C.acc[level];\n  body.addSpacer();\n  items.slice(0, 2).forEach((x, i) => {\n    if (i) body.addSpacer(4);\n    const row = body.addStack(); row.centerAlignContent(); row.spacing = 5;\n    if (showAv) avatar(row, x.owner, 16);\n    const nm = row.addText(shortName(x.label)); nm.font = Font.mediumSystemFont(11); nm.textColor = C.text; nm.lineLimit = 1;\n    row.addSpacer();\n    const dl = row.addText(x.days <= 0 ? \"完\" : `${x.days}天`); dl.font = Font.boldSystemFont(11); dl.textColor = C.acc[lvOf(x.days)];\n  });\n} else {\n  items.slice(0, 4).forEach((x, i) => {\n    if (i) body.addSpacer(4);\n    const row = body.addStack(); row.centerAlignContent(); row.spacing = 7;\n    if (showAv) avatar(row, x.owner, 20);\n    const nm = row.addText(x.label.replace(/[（(].*?[）)]/g, \"\").trim()); nm.font = Font.mediumSystemFont(12); nm.textColor = C.text; nm.lineLimit = 1;\n    row.addSpacer();\n    const dl = row.addText(x.days <= 0 ? \"已吃完\" : `剩 ${x.days} 天`); dl.font = Font.boldSystemFont(12); dl.textColor = C.acc[lvOf(x.days)];\n  });\n  body.addSpacer();\n}\nif (cached) { const c = body.addText(\"離線，顯示上次的資料\"); c.font = Font.systemFont(9); c.textColor = C.sub; }\nw.addSpacer();\n\nif (config.runsInWidget) Script.setWidget(w); else await w.presentMedium();\nScript.complete();\n";
+    async function makeWidget() {
+      const btn = $('btn-widget');
+      if (btn.disabled) return;
+      btn.disabled = true; const txt0 = btn.textContent; btn.textContent = '建立中…'; btn.style.opacity = '0.5';
+      try {
+        const { data, error } = await sb.functions.invoke('widget-feed', { method: 'POST', body: {} });
+        if (error) {
+          let msg = ''; try { msg = (await error.context.json()).error || ''; } catch (e) {}
+          if (!msg && /Failed to send|FunctionsFetchError/i.test(String(error.name || error.message))) msg = '後端的 widget-feed 還沒部署';
+          throw new Error(msg || error.message);
+        }
+        lsSet('widget_on', '1'); lsSet('plan_sig', ''); await syncReminderPlan();
+        const code = WIDGET_SCRIPT.replace('__TOKEN__', data.token).replace('__API__', SUPABASE_URL + '/functions/v1/widget-feed');
+        openModal('建立小工具', `
+          <div class="space-y-3 text-sm text-slate-700">
+            <ol class="list-decimal pl-5 space-y-1 text-xs leading-relaxed">
+              <li>按「複製程式」</li>
+              <li>打開 Scriptable → 右上角 ＋ → 貼上 → 左上角改名「保健食品」→ Done</li>
+              <li>回桌面長按 → ＋ → Scriptable → 選<b>中</b>或<b>小</b>尺寸 → 加入</li>
+              <li>長按小工具 → 編輯小工具 → Script 選「保健食品」</li>
+            </ol>
+            <textarea id="wg-code" readonly rows="5" class="w-full text-[10px] font-mono border border-slate-200 rounded-xl px-2 py-1.5 bg-slate-50"></textarea>
+            <button type="button" id="wg-copy" class="w-full py-2.5 rounded-xl bg-teal-600 text-white text-xs font-semibold">複製程式</button>
+            <p class="text-[11px] text-rose-600">程式裡有你帳號專屬的金鑰，不要傳給別人。</p>
+          </div>`);
+        $('wg-code').value = code;
+        $('wg-copy').addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(code); showToast('已複製，去 Scriptable 貼上'); }
+          catch (e) { $('wg-code').select(); document.execCommand('copy'); showToast('已複製'); }
+        });
+      } catch (e) { showToast('建立失敗：' + (e.message || e)); }
+      finally { if (document.body.contains(btn)) { btn.disabled = false; btn.textContent = txt0; btn.style.opacity = ''; } }
+    }
     async function syncReminderPlan() {
-      if (lsGet('push_on') !== '1' || !me) return;
+      if ((lsGet('push_on') !== '1' && lsGet('widget_on') !== '1') || !me) return;
       const items = allReminderItems().filter(x => x.status !== 'paused' && x.runOut && x.daysLeft !== null);
       const rows = items.map(x => x.kind === 'proxy'
         ? { item_key: x.key, kind: 'proxy', label: x.item.name, owner: x.group ? x.group.name : '', run_out: x.runOut }
