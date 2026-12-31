@@ -842,7 +842,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v5.1';
+    const APP_VERSION = 'v5.2';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1033,6 +1033,49 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const cu = await sb.from('customs_orders').select('*').order('import_date', { ascending: false });
       db.customs = cu.error ? [] : (cu.data || []);
       db.customsReady = !cu.error;
+      await loadBuyPref();
+    }
+
+    // 代購：預設等對方開口才提醒；want = 對方說要買的品項，auto = 照樣主動提醒的群組。跟著帳號走，手機電腦一致
+    let buyPref = { want: {}, auto: {} };
+    async function loadBuyPref() {
+      try {
+        const { data } = await sb.auth.getUser();
+        if (!data || !data.user) return false;
+        const p = (data.user.user_metadata || {}).buy_pref || {};
+        buyPref = { want: p.want || {}, auto: p.auto || {} };
+        return true;
+      } catch (e) { return false; }
+    }
+    // 存之前先讀最新的，才不會蓋掉另一支裝置剛改的
+    async function freshBuyPref() {
+      const ok = await loadBuyPref();
+      if (!ok) showToast('讀取失敗，請再試一次');
+      return ok;
+    }
+    async function saveBuyPref(next, okMsg) {
+      const { error } = await sb.auth.updateUser({ data: { buy_pref: next } });
+      if (error) { showToast('儲存失敗：' + error.message); return false; }
+      buyPref = next;
+      renderCurrent();
+      syncReminderPlan();
+      if (okMsg) showToast(okMsg);
+      return true;
+    }
+    function isAutoGroup(g) {
+      if (!g) return true;
+      return buyPref.auto[g.id] === undefined ? ['外婆', '阿嬤'].includes(g.name) : !!buyPref.auto[g.id];
+    }
+    function lastRecorded(x) { return x.purchases.reduce((a, r) => Math.max(a, Date.parse(r.created_at) || 0), 0); }
+    // 說要買之後又記了新的一筆，就算買好了
+    function isWanted(x) { return x.kind === 'proxy' && !isAutoGroup(x.group) && buyPref.want[x.item.id] !== undefined && lastRecorded(x) <= buyPref.want[x.item.id]; }
+    function isMine(x) { return x.kind !== 'proxy' || isAutoGroup(x.group) || isWanted(x); }
+    async function setWanted(x, on) {
+      if (!await freshBuyPref()) return false;
+      const want = {};
+      db.pitems.map(proxyMetrics).filter(y => isWanted(y) && y.key !== x.key).forEach(y => { want[y.item.id] = buyPref.want[y.item.id]; });
+      if (on) want[x.item.id] = lastRecorded(x);
+      return saveBuyPref({ ...buyPref, want }, on ? '已放到「這週要下單」' : '已收回');
     }
 
     async function write(promise, okMsg) {
@@ -1385,8 +1428,67 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     function whoOf(x) { return x.kind === 'proxy' ? (x.group ? x.group.name : '') : x.ownerLabel; }
     function todayList(all) {
       const in7 = addDays(ui.refDate, 7);
-      return all.filter(x => x.status !== 'paused' && x.remindDate && x.remindDate <= in7)
-        .sort((a, b) => a.remindDate.localeCompare(b.remindDate));
+      return all.filter(x => isWanted(x) || (isMine(x) && x.status !== 'paused' && x.remindDate && x.remindDate <= in7))
+        .sort((a, b) => (a.remindDate || '').localeCompare(b.remindDate || ''));
+    }
+    // 等對方開口的親友：一行看狀況，點開看明細
+    function waitingItems(all) { return all.filter(x => x.kind === 'proxy' && x.group && !isAutoGroup(x.group) && x.status !== 'paused'); }
+    function kinSummary(all) {
+      const in7 = addDays(ui.refDate, 7);
+      const by = new Map();
+      waitingItems(all).filter(x => !isWanted(x) && !x.pending.length && x.remindDate && x.remindDate <= in7).forEach(x => {
+        if (!by.has(x.group.id)) by.set(x.group.id, { name: avatarText(x.group.name), out: 0, days: [] });
+        const o = by.get(x.group.id);
+        if (x.daysLeft <= 0) o.out++; else o.days.push(x.daysLeft);
+      });
+      return [...by.values()].map(o => {
+        const lo = Math.min(...o.days), hi = Math.max(...o.days);
+        return o.name + ' ' + [o.out ? `${o.out} 樣吃完` : '', o.days.length ? `${o.days.length} 樣剩 ${lo === hi ? lo : lo + '～' + hi} 天` : ''].filter(Boolean).join('、');
+      }).join('，') || '都還夠吃';
+    }
+    function kinBar(all) {
+      if (!waitingItems(all).length) return '';
+      return `<button id="btn-kin" class="mt-2 w-full px-3.5 py-2 flex items-center gap-2 text-left text-xs text-slate-500">
+          <span class="shrink-0 font-semibold">親友近況</span>
+          <span class="min-w-0 flex-1 truncate">${esc(kinSummary(all))}</span>
+          <i data-lucide="chevron-right" class="w-3.5 h-3.5 shrink-0"></i>
+        </button>`;
+    }
+    function openKinModal() {
+      const items = waitingItems(allReminderItems());
+      const far = x => x.daysLeft === null || x.daysLeft === undefined ? 9999 : x.daysLeft;
+      const html = db.pgroups.map(g => ({ g, list: items.filter(x => x.group.id === g.id).sort((a, b) => far(a) - far(b)) })).filter(o => o.list.length).map(o => `
+        <div class="rounded-2xl bg-slate-50 p-3">
+          <div class="flex items-center gap-2">${avatarHtml(o.g.name, 'sm')}<span class="font-bold text-slate-900">${esc(o.g.name)}</span></div>
+          <div class="mt-2 space-y-2">${o.list.map(x => {
+            const on = isWanted(x);
+            return `
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-sm font-semibold text-slate-900 truncate">${esc(x.name)}</div>
+                <div class="text-[11px] text-slate-500">${x.pending.length ? '已買，還沒拿到' : esc(daysChip(x))}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${x.daysLeft !== null && x.daysLeft !== undefined ? `<button data-kin-msg="${esc(x.key)}" title="傳訊息問對方" class="p-1.5 rounded-lg bg-white text-teal-700"><i data-lucide="message-circle" class="w-3.5 h-3.5"></i></button>` : ''}
+                <button data-kin-want="${esc(x.key)}" style="width:72px" class="py-1.5 rounded-lg text-xs font-semibold ${on ? 'bg-teal-600 text-white' : 'bg-white text-teal-700'}">${on ? '要買 ✓' : '他要買'}</button>
+              </div>
+            </div>`;
+          }).join('')}</div>
+        </div>`).join('');
+      openModal('親友近況', `
+        <p class="text-xs text-slate-500">他開口了再按「他要買」，買好記一筆就會自動收回。</p>
+        <div id="kin-list" class="space-y-2">${html}</div>`);
+      $('kin-list').addEventListener('click', async e => {
+        const m = e.target.closest('[data-kin-msg]');
+        if (m) { const x = findReminder(m.dataset.kinMsg); if (x) openProxyMsgModal(x); return; }
+        const w = e.target.closest('[data-kin-want]');
+        if (!w || w.disabled) return;
+        const x = findReminder(w.dataset.kinWant);
+        if (!x) return;
+        $('kin-list').querySelectorAll('[data-kin-want]').forEach(b => { b.disabled = true; });
+        await setWanted(x, !isWanted(x));
+        if ($('kin-list') && !$('modal-backdrop').classList.contains('hidden')) openKinModal();
+      });
     }
     function renderHeader() {
       const self = selfMember();
@@ -1402,7 +1504,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const list = todayList(all);
       const box = $('today-box');
       if (!list.length) {
-        box.innerHTML = `<div class="today-card ok"><div class="flex items-center gap-2"><i data-lucide="check-circle-2" class="w-5 h-5"></i><span class="font-bold">這週不用補貨</span></div><p class="text-xs mt-1 opacity-80">東西都還夠吃，有快吃完的會出現在這裡。</p></div>`;
+        box.innerHTML = `<div class="today-card ok"><div class="flex items-center gap-2"><i data-lucide="check-circle-2" class="w-5 h-5"></i><span class="font-bold">這週不用補貨</span></div><p class="text-xs mt-1 opacity-80">東西都還夠吃，有快吃完的會出現在這裡。</p></div>` + kinBar(all);
         return;
       }
       const total = list.reduce((a, x) => a + lastBuyInfo(x).price, 0);
@@ -1426,19 +1528,20 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <span class="text-[11px] font-semibold ${late ? 'text-rose-700' : 'text-slate-600'}">${late ? '該下單了' : x.remindDate.slice(5).replace('-', '/') + ' 前'}</span>
+                    <span class="text-[11px] font-semibold ${late || isWanted(x) ? 'text-rose-700' : 'text-slate-600'}">${isWanted(x) ? '他要買' : (late ? '該下單了' : x.remindDate.slice(5).replace('-', '/') + ' 前')}</span>
                     ${x.kind === 'proxy' ? `<button data-msg="${esc(x.key)}" title="傳訊息問對方" class="p-1.5 rounded-lg bg-white text-teal-700"><i data-lucide="message-circle" class="w-3.5 h-3.5"></i></button>` : ''}
                   </div>
                 </div>`;
             }).join('')}
           </div>
           <button id="btn-bundle" class="mt-3 w-full py-2 rounded-xl bg-white text-teal-700 text-sm font-bold">這次一起買：看 3 週內快吃完的清單</button>
-        </div>`;
+        </div>` + kinBar(all);
     }
     function openBundleModal() {
-      const items = allReminderItems().filter(x => x.status !== 'paused' && x.daysLeft !== null && x.daysLeft !== undefined && x.daysLeft <= 21)
-        .sort((a, b) => a.daysLeft - b.daysLeft);
-      if (!items.length) { showToast('3 週內沒有快吃完的'); return; }
+      const near = allReminderItems().filter(x => isWanted(x) || (x.status !== 'paused' && x.daysLeft !== null && x.daysLeft !== undefined && x.daysLeft <= 21))
+        .sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
+      const items = near.filter(isMine), kin = near.filter(x => !isMine(x) && !x.pending.length);
+      if (!near.length) { showToast('3 週內沒有快吃完的'); return; }
       const byCh = {};
       items.forEach(x => { const i = lastBuyInfo(x); (byCh[i.channel] = byCh[i.channel] || []).push({ x, i }); });
       const grand = items.reduce((a, x) => a + lastBuyInfo(x).price, 0);
@@ -1462,7 +1565,15 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         <p class="text-xs text-slate-500">3 週內會吃完的，依上次購買的通路分好。金額用上次的價格估算。</p>
         <div class="space-y-2">${html}</div>
         <div class="flex items-center justify-between pt-1"><span class="text-sm font-bold text-slate-900">合計約 ${money(grand)}</span>
-          <button id="bundle-copy" class="px-3 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold flex items-center gap-1"><i data-lucide="copy" class="w-3.5 h-3.5"></i>複製清單</button></div>`);
+          <button id="bundle-copy" class="px-3 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold flex items-center gap-1"><i data-lucide="copy" class="w-3.5 h-3.5"></i>複製清單</button></div>
+        ${kin.length ? `<div class="pt-3 border-t border-slate-100">
+          <div class="text-xs font-semibold text-slate-500">親友快吃完的（還沒說要買，不算進合計）</div>
+          <div class="mt-2 space-y-1.5">${kin.map(x => `
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">${avatarHtml(whoOf(x), 'sm')}<span class="truncate text-slate-500">${esc(x.name)}</span></div>
+              <span class="shrink-0 text-slate-400">${esc(daysChip(x))}・${money(lastBuyInfo(x).price)}</span>
+            </div>`).join('')}</div>
+        </div>` : ''}`);
       $('bundle-copy').addEventListener('click', () => copyText(lines.join('\n'), '已複製購物清單'));
     }
     function openProxyMsgModal(x) {
@@ -2959,7 +3070,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
           <div class="text-xs text-slate-600">「<strong class="text-slate-900">${esc(g.name)}</strong>」共 ${items.length} 個品項 · ${count} 筆購買 · 累計 <strong class="text-slate-900">${money(total)}</strong></div>
           <div class="flex items-center gap-1.5">
-            <button id="btn-pgroup-rename" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100">改名</button>
+            <button id="btn-pgroup-rename" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100">設定</button>
             <button id="btn-pgroup-del" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100">刪除群組</button>
           </div>
         </div>` : '';
@@ -3039,9 +3150,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     }
 
     function openProxyGroupModal(g) {
-      openModal(g ? '群組改名' : '新增代購群組', `
+      openModal(g ? '群組設定' : '新增代購群組', `
         <form id="pg-form" class="space-y-3">
           <input id="pg-name" type="text" required maxlength="20" value="${esc(g ? g.name : '')}" placeholder="例如：小阿姨" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
+          <label class="flex items-start gap-2 text-sm text-slate-800"><input id="pg-auto" type="checkbox" class="mt-0.5 w-4 h-4" ${g && isAutoGroup(g) ? 'checked' : ''} />
+            <span>快吃完就主動提醒我買<span class="block text-[11px] text-slate-500">沒勾的話，等對方開口再買</span></span></label>
           <div class="flex justify-end gap-2">
             <button type="button" data-close class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-600">取消</button>
             <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold">儲存</button>
@@ -3050,13 +3163,19 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       $('pg-form').addEventListener('submit', async e => {
         e.preventDefault();
         const name = $('pg-name').value.trim();
+        const auto = $('pg-auto').checked;
         if (!name) return;
         closeModal();
-        if (g) await write(sb.from('proxy_groups').update({ name }).eq('id', g.id), '已改名');
-        else {
+        if (g) {
+          if (auto !== isAutoGroup(g) || (name !== g.name && buyPref.auto[g.id] === undefined)) {
+            if (!await freshBuyPref() || !await saveBuyPref({ ...buyPref, auto: { ...buyPref.auto, [g.id]: auto } }, '已儲存')) return;
+          }
+          if (name !== g.name) await write(sb.from('proxy_groups').update({ name }).eq('id', g.id), '已儲存');
+        } else {
           const { data, error } = await sb.from('proxy_groups').insert({ name }).select().single();
           if (error) { showToast('新增失敗：' + error.message); return; }
           ui.proxyGroup = data.id;
+          if (auto && await freshBuyPref()) await saveBuyPref({ ...buyPref, auto: { ...buyPref.auto, [data.id]: true } });
           await loadAll(); renderCurrent(); showToast(`已新增「${name}」`);
         }
       });
@@ -3554,7 +3673,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     }
     async function syncReminderPlan() {
       if ((lsGet('push_on') !== '1' && lsGet('widget_on') !== '1') || !me) return;
-      const items = allReminderItems().filter(x => x.status !== 'paused' && x.runOut && x.daysLeft !== null);
+      const items = allReminderItems().filter(x => isMine(x) && x.status !== 'paused' && x.runOut && x.daysLeft !== null);
       const rows = items.map(x => x.kind === 'proxy'
         ? { item_key: x.key, kind: 'proxy', label: x.item.name, owner: x.group ? x.group.name : '', run_out: x.runOut }
         : { item_key: x.key, kind: 'family', label: x.chain && !x.exhausted && x.next ? x.next.name : x.name, owner: x.ownerLabel || '', run_out: x.runOut });
@@ -4420,6 +4539,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 
       $('today-box').addEventListener('click', e => {
         if (e.target.closest('#btn-bundle')) { openBundleModal(); return; }
+        if (e.target.closest('#btn-kin')) { openKinModal(); return; }
         const m = e.target.closest('[data-msg]');
         if (m) { const x = findReminder(m.dataset.msg); if (x) openProxyMsgModal(x); }
       });
