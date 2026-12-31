@@ -842,7 +842,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v5.2';
+    const APP_VERSION = 'v5.3';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1037,13 +1037,14 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     }
 
     // 代購：預設等對方開口才提醒；want = 對方說要買的品項，auto = 照樣主動提醒的群組。跟著帳號走，手機電腦一致
-    let buyPref = { want: {}, auto: {} };
+    // pause = 暫停中的代購品項（從哪天起），was = 從「調整剩餘」暫停的排程原本的狀態
+    let buyPref = { want: {}, auto: {}, pause: {}, was: {} };
     async function loadBuyPref() {
       try {
         const { data } = await sb.auth.getUser();
         if (!data || !data.user) return false;
         const p = (data.user.user_metadata || {}).buy_pref || {};
-        buyPref = { want: p.want || {}, auto: p.auto || {} };
+        buyPref = { want: p.want || {}, auto: p.auto || {}, pause: p.pause || {}, was: p.was || {} };
         return true;
       } catch (e) { return false; }
     }
@@ -1068,7 +1069,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     }
     function lastRecorded(x) { return x.purchases.reduce((a, r) => Math.max(a, Date.parse(r.created_at) || 0), 0); }
     // 說要買之後又記了新的一筆，就算買好了
-    function isWanted(x) { return x.kind === 'proxy' && !isAutoGroup(x.group) && buyPref.want[x.item.id] !== undefined && lastRecorded(x) <= buyPref.want[x.item.id]; }
+    function isWanted(x) { return x.kind === 'proxy' && x.status !== 'paused' && !isAutoGroup(x.group) && buyPref.want[x.item.id] !== undefined && lastRecorded(x) <= buyPref.want[x.item.id]; }
     function isMine(x) { return x.kind !== 'proxy' || isAutoGroup(x.group) || isWanted(x); }
     async function setWanted(x, on) {
       if (!await freshBuyPref()) return false;
@@ -1076,6 +1077,75 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       db.pitems.map(proxyMetrics).filter(y => isWanted(y) && y.key !== x.key).forEach(y => { want[y.item.id] = buyPref.want[y.item.id]; });
       if (on) want[x.item.id] = lastRecorded(x);
       return saveBuyPref({ ...buyPref, want }, on ? '已放到「這週要下單」' : '已收回');
+    }
+
+    // ---------- 暫停 / 恢復 ----------
+    // 把現在剩的量記成昨天的盤點，今天起重新算；昨天或今天已經盤點過就不用再記
+    function frozenCount(x, counts, arrivals) {
+      const y = addDays(ui.refDate, -1);
+      if (x.remain === null || counts.some(c => c.on >= y && c.on <= ui.refDate)) return null;
+      const today = arrivals.filter(a => a.on === ui.refDate).reduce((a, b) => a + b.q, 0);   // 今天到的會自己加上去，不能重複
+      return { counted_on: y, qty: Math.max(0, x.remain - today) };
+    }
+    async function freezeFamily(groupKey, productId, note) {
+      const b = familyBuckets().find(y => y.groupKey === groupKey && y.productId === productId);
+      const m = db.members.find(mm => groupKeyOf(mm) === groupKey && canWrite(mm));
+      if (!b || !m) return true;
+      const c = frozenCount(b, b.counts.map(k => ({ on: k.counted_on })), b.purchases.filter(k => k.arrived_at).map(k => ({ on: k.arrived_at, q: Number(k.qty) * pillsOf(b.product) })));
+      if (!c) return true;
+      const { error } = await sb.from('stock_counts').insert({ member_id: m.id, product_id: productId, counted_on: c.counted_on, qty: Math.round(c.qty), note });
+      if (error) showToast('儲存失敗：' + error.message);
+      return !error;
+    }
+    // 這一列現在在吃的是哪一項（接續的前一項吃完，就是後一項）
+    function eatingBucket(x) { return x.chain && x.exhausted ? x.next : x; }
+    function pausableRows(b) {
+      const rows = db.schedules.filter(s => { const m = member(s.member_id); return m && groupKeyOf(m) === b.groupKey && s.product_id === b.productId && Number(s.dose) > 0 && canWrite(m); });
+      const off = rows.filter(s => s.status === '暫停');
+      const mine = off.filter(s => buyPref.was[s.id] !== undefined);
+      return { on: rows.filter(s => s.status === ACTIVE || s.follows_id && s.status !== '暫停' || isOccasionalCounted(s)), off: mine.length ? mine : off };
+    }
+    function whoRate(rows) { return rows.map(s => `${member(s.member_id).name} ${num1(Number(s.dose) * Number(s.days_per_week) / 7)}/日`).join('、'); }
+    async function pauseFamily(b, on) {
+      const rows = pausableRows(b)[on ? 'on' : 'off'];
+      if (!rows.length || !await freshBuyPref()) return;
+      if (!await freezeFamily(b.groupKey, b.productId, on ? '暫停' : '恢復')) return;
+      const was = { ...buyPref.was }, to = {};
+      rows.forEach(s => {
+        const st = on ? '暫停' : (s.follows_id ? '接續' : (was[s.id] || ACTIVE));
+        (to[st] = to[st] || []).push(s.id);
+        if (on) was[s.id] = s.status === '偶爾吃' ? '偶爾吃' : ''; else delete was[s.id];
+      });
+      if (on && !await saveBuyPref({ ...buyPref, was })) return;
+      for (const [status, ids] of Object.entries(to)) {
+        if (!await write(sb.from('schedules').update({ status }).in('id', ids), on ? '已暫停，不再提醒' : '已恢復，今天起接著扣')) return;
+      }
+      if (!on) await saveBuyPref({ ...buyPref, was });
+    }
+    async function pauseProxy(x, on) {
+      if (!await freshBuyPref()) return;
+      const pause = { ...buyPref.pause }, want = { ...buyPref.want }, id = x.item.id;
+      if (on) { pause[id] = ui.refDate; delete want[id]; }
+      else {
+        const c = pause[id] < ui.refDate && frozenCount(x, x.item.counted_on && x.item.counted_qty !== null ? [{ on: x.item.counted_on }] : [], x.purchases.filter(k => k.arrival_date).map(k => ({ on: k.arrival_date, q: Number(k.count) })));
+        if (c) {
+          const { error } = await sb.from('proxy_items').update({ counted_on: c.counted_on, counted_qty: Math.round(c.qty * 10) / 10 }).eq('id', id);
+          if (error) { showToast('儲存失敗：' + error.message); return; }
+        }
+        delete pause[id];
+      }
+      if (!await saveBuyPref({ ...buyPref, pause, want }, on ? '已暫停，不再提醒' : '已恢復，今天起接著扣')) return;
+      if (!on) { await loadAll(); renderCurrent(); syncReminderPlan(); }
+    }
+    function pauseBox(paused, text) {
+      return `
+        <div class="flex items-center justify-between gap-3 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-700">${paused ? '暫停中' : '暫時不吃'}</div>
+            <div class="text-[11px] text-slate-500">${esc(text)}</div>
+          </div>
+          <button type="button" id="btn-pause" class="shrink-0 px-4 py-2 rounded-xl text-xs font-semibold ${paused ? 'bg-teal-600 text-white' : 'bg-white border border-slate-200 text-slate-700'}">${paused ? '恢復' : '暫停'}</button>
+        </div>`;
     }
 
     async function write(promise, okMsg) {
@@ -1092,7 +1162,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // 4. 庫存計算
     // ==========================================
     // 從起點逐日扣用量；arrivals = [{d: 日數, q: 數量}]
-    function simulate(startNum, startPool, arrivals, rate, refNum, consumeFrom) {
+    // pausedFrom：從這天起暫停，之後不扣
+    function simulate(startNum, startPool, arrivals, rate, refNum, consumeFrom, pausedFrom) {
       const arr = arrivals.slice().sort((a, b) => a.d - b.d);
       let pool = startPool, i = 0, lastEmpty = null, remainAtRef = null, runOut = null;
       const from = consumeFrom === undefined ? startNum : consumeFrom;
@@ -1101,6 +1172,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       for (let d = startNum; d <= end; d++) {
         while (i < arr.length && arr[i].d <= d) { pool += arr[i].q; i++; }
         if (d === refNum) remainAtRef = Math.max(0, pool);
+        if (pausedFrom && d >= pausedFrom) { if (d >= refNum) break; continue; }
         if (d < from) continue;
         if (pool <= 0 && rate > 0) {
           if (d < refNum) { if (lastEmpty === null) lastEmpty = d; }
@@ -1158,7 +1230,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         const i2 = list.findIndex(x => x.groupKey === groupKeyOf(m) && x.productId === s.product_id);
         if (!b1 || i2 < 0 || b1 === list[i2]) return;
         // 同一組（例如爸媽共用）每個人的接續排程都要算進去，不能只算最後一個人
-        const consumers = db.schedules.filter(x => x.follows_id && x.product_id === s.product_id && Number(x.dose) > 0)
+        const consumers = db.schedules.filter(x => x.follows_id && x.status !== '暫停' && x.product_id === s.product_id && Number(x.dose) > 0)
           .map(x => ({ x, mm: member(x.member_id) })).filter(o => o.mm && groupKeyOf(o.mm) === groupKeyOf(m))
           .map(o => ({ name: o.mm.name, daily: Number(o.x.dose) * Number(o.x.days_per_week) / 7 }));
         const startNum = b1.remain !== null && b1.remain <= 0 ? dayNum(ui.refDate) : (b1.runOut ? dayNum(b1.runOut) : null);
@@ -1170,6 +1242,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return list;
     }
     function isEffectiveActive(s) {
+      if (s.status === '暫停') return false;
       if (s.status === ACTIVE) {
         // 前一項有接續、且已吃完 → 不再計入
         const next = db.schedules.find(x => x.follows_id === s.id);
@@ -1240,6 +1313,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return {
         kind: 'family', product: p, consumers, daily, remain, runOut, baseline, pending,
         purchases, counts, unitPrice, lead: Number(p.lead_days ?? 7), ...st,
+        pausedRows: st.status === 'paused' ? db.schedules.filter(s => s.product_id === b.productId && s.status === '暫停' && Number(s.dose) > 0 && inGroup(member(s.member_id))) : [],
         name: p.brand, category: p.category, ownerLabel: groupLabelOf(b.groupKey)
       };
     }
@@ -1252,14 +1326,16 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const arrivals = purchases.filter(r => r.arrival_date).map(r => ({ d: dayNum(r.arrival_date), q: Number(r.count) }));
       let remain = null, runOut = null;
       const refNum = dayNum(ui.refDate);
+      const off = buyPref.pause[it.id] ? dayNum(buyPref.pause[it.id]) : undefined;
       if (it.counted_on && it.counted_qty !== null && it.counted_on <= ui.refDate) {
         const after = arrivals.filter(a => a.d > dayNum(it.counted_on));
-        ({ remain, runOut } = simulate(dayNum(it.counted_on), Number(it.counted_qty), after, rate, refNum, dayNum(it.counted_on) + 1));
+        ({ remain, runOut } = simulate(dayNum(it.counted_on), Number(it.counted_qty), after, rate, refNum, dayNum(it.counted_on) + 1, off));
       } else if (arrivals.length) {
-        ({ remain, runOut } = simulate(Math.min(...arrivals.map(a => a.d)), 0, arrivals, rate, refNum));
+        ({ remain, runOut } = simulate(Math.min(...arrivals.map(a => a.d)), 0, arrivals, rate, refNum, undefined, off));
       }
+      if (off) runOut = null;
       const g = db.pgroups.find(x => x.id === it.group_id);
-      const st = statusOf(rate, remain, runOut, Number(it.lead_days ?? 7));
+      const st = statusOf(off ? 0 : rate, remain, runOut, Number(it.lead_days ?? 7));
       const totalAmount = purchases.reduce((a, r) => a + Number(r.amount), 0);
       const lastCount = purchases.length ? Number(purchases.slice().sort((x, y) => (y.arrival_date || y.bought_on || '').localeCompare(x.arrival_date || x.bought_on || ''))[0].count) : 0;
       return {
@@ -1397,14 +1473,17 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const fam = familyBuckets();
       const out = [];
       fam.forEach(b => {
-        if (b.chainPrev) return;                 // 併到前一項那列
+        const pre = b.chainPrev && fam.find(x => x.key === b.chainPrev);
+        if (pre && !(b.pausedRows.length && !pre.exhausted)) return;                 // 併到前一項那列
         if (!b.chainNext) { out.push(b); return; }
         const n = fam.find(x => x.key === b.chainNext);
-        if (!n) { out.push(b); return; }
+        if (!n || (n.pausedRows.length && !b.exhausted)) { out.push(b); return; }    // 只有後一項暫停：前一項照自己的算
         const total = (b.remain || 0) + (n.remain || 0);
         const st = statusOf(n.daily, b.remain === null && n.remain === null ? null : total, n.runOut || b.runOut, n.lead);
+        const offRows = b.exhausted ? n.pausedRows : b.pausedRows;
+        if (offRows.length) Object.assign(st, { status: 'paused', daysLeft: null, remindDate: null });
         out.push({
-          ...b, chain: true, next: n, ...st,
+          ...b, chain: true, next: n, ...st, pausedRows: offRows,
           runOut: n.runOut || b.runOut,
           name: b.exhausted ? `${n.name}（接續 ${b.name}）` : `${b.name} → ${n.name}`,
           consumers: b.exhausted ? n.consumers : b.consumers
@@ -1425,6 +1504,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return { channel: (l && l.channel && l.channel !== '初始匯入') ? l.channel : (ps[0] && ps[0].channel !== '初始匯入' ? ps[0].channel : '未指定'),
                price: l ? Number(l.paid_unit_price) : Number(y.product.bottle_price || 0), unitLabel: '1 瓶' };
     }
+    function isPaused(x) { return x.status === 'paused' && (x.kind === 'proxy' || x.pausedRows.length > 0); }
     function whoOf(x) { return x.kind === 'proxy' ? (x.group ? x.group.name : '') : x.ownerLabel; }
     function todayList(all) {
       const in7 = addDays(ui.refDate, 7);
@@ -1628,7 +1708,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const filters = [['active', '全部'], ['todo', `要處理${todoN ? ' ' + todoN : ''}`]];
       $('reminder-filters').innerHTML = filters.map(([k, l]) =>
         `<button data-filter="${k}" class="px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 ${ui.remFilter === k ? 'bg-teal-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${l}</button>`).join('');
-      const list = scoped.filter(x => ui.remFilter === 'todo' ? (x.status === 'urgent' || x.status === 'soon') : x.status !== 'paused')
+      const list = scoped.filter(x => ui.remFilter === 'todo' ? (x.status === 'urgent' || x.status === 'soon') : (x.status !== 'paused' || isPaused(x)))
         .sort((a, b) => (order[a.status] - order[b.status]) || ((a.daysLeft ?? 9999) - (b.daysLeft ?? 9999)));
 
       const el = $('reminder-list');
@@ -1671,6 +1751,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 
     function rateText(x) {
       if (x.kind === 'proxy') return proxyRateText(x.item);
+      if (isPaused(x)) return '原本 ' + whoRate(x.pausedRows);
       if (x.consumers.length) return x.consumers.map(c => `${c.name} ${num1(c.daily)}/日${c.est ? '（偶爾吃，估計）' : ''}`).join(' · ');
       return '未排入每日服用';
     }
@@ -1715,7 +1796,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
                 <span class="text-[15px] font-bold text-slate-900">${esc(x.name)}</span>
               </div>
               <div class="meta text-xs text-slate-500 mt-0.5 flex items-center flex-wrap">
-                <span class="font-semibold" style="color:${b.ring}">${daysChip(x)}</span>
+                ${x.status === 'paused' ? '' : `<span class="font-semibold" style="color:${b.ring}">${daysChip(x)}</span>`}
                 <span>${esc(remainText(x))}</span>
                 <span>${esc(rateText(x))}</span>
                 ${x.remindDate && x.status !== 'paused' ? `<span>${x.remindDate} 前下單</span>` : ''}
@@ -1857,12 +1938,16 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           <button data-del-count="${c.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
         </div>`).join('') : '<p class="text-xs text-slate-400">還沒有盤點紀錄</p>';
 
+      const eat = eatingBucket(x), pr = pausableRows(eat), off = isPaused(x), rows = off ? pr.off : pr.on;
+      const names = rows.map(s => member(s.member_id).name).filter((n, i, a) => a.indexOf(n) === i).join('、');
+      const eatName = x.chain ? eat.name + '：' : '';
       openModal(`調整剩餘 — ${p.brand}`, `
         <div class="text-xs text-slate-600 bg-teal-50/60 border border-teal-100 rounded-xl p-3 space-y-1">
           <div><strong>庫存歸屬：</strong>${esc(x.ownerLabel)}</div>
           <div><strong>目前估計：</strong>${x.remain === null ? '尚無資料' : num1(x.remain) + ' 顆'}${x.runOut ? `，預計 ${x.runOut} 用完` : ''}</div>
-          <div><strong>每日消耗：</strong>${x.daily > 0 ? num1(x.daily) + ' 顆（依家人排程）' : '未排入每日服用'}</div>
+          <div><strong>每日消耗：</strong>${x.daily > 0 ? num1(x.daily) + ' 顆（依家人排程）' : (off ? '暫停中，不扣' : '未排入每日服用')}</div>
         </div>
+        ${rows.length && (off || eat.daily > 0) ? pauseBox(off, off ? `${eatName}恢復後今天起接著扣，${whoRate(rows)}` : `${eatName}${names}${rows.length > 1 && names.includes('、') ? '一起' : ''}停，剩的量不扣也不提醒`) : ''}
         ${target ? `
         <form id="count-form" class="space-y-3">
           <div class="text-xs font-bold text-slate-700">調整剩餘（從這天起重新計算）</div>
@@ -1905,7 +1990,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           </div>
           <button type="submit" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700">儲存</button>
         </form>
-        <p class="text-[11px] text-slate-500">要改每日用量或暫停，請到「家人排程」。</p>`);
+        <p class="text-[11px] text-slate-500">要改每日用量，請到「家人排程」。</p>`);
+      if ($('btn-pause')) $('btn-pause').addEventListener('click', () => { closeModal(); pauseFamily(eat, !off); });
 
       if (target) {
         let mode = x.remain === null ? 'count' : 'delta';
@@ -2205,6 +2291,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       if (usageDirty) {
         const sch = { time_slot: $('usage-slot').value, status: $('usage-status').value, dose: Number($('usage-dose').value) || 0, days_per_week: Math.min(7, Math.max(1, Number($('usage-days').value) || 7)) };
         const sid = $('form-existing-select').value && usageSchedId ? usageSchedId : null;
+        const s0 = sid && db.schedules.find(x => x.id === sid);
+        if (s0 && s0.status === '暫停') await freezeFamily(groupKeyOf(m), pid, '恢復');
         const { error: se } = sid ? await sb.from('schedules').update(sch).eq('id', sid) : await sb.from('schedules').insert({ ...sch, member_id: m.id, product_id: pid });
         if (se) showToast('排程沒更新成功：' + se.message);
       }
@@ -2785,6 +2873,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       return '午餐後';
     }
     function timingLabel(s) {
+      if (s.status === '暫停') return '暫停';
       if (s.follows_id && s.status !== ACTIVE) {
         const pre = db.schedules.find(x => x.id === s.follows_id);
         const pp = pre && prod(pre.product_id);
@@ -2799,7 +2888,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     }
     // 接續的下一瓶：前一瓶還在吃時，算「還沒開始」
     function isPendingNext(s) {
-      if (!s.follows_id || s.status === ACTIVE || isEffectiveActive(s)) return false;
+      if (!s.follows_id || s.status === ACTIVE || s.status === '暫停' || isEffectiveActive(s)) return false;
       return db.schedules.some(x => x.id === s.follows_id);
     }
     function nextChain(s) {
@@ -2905,7 +2994,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         slot: sch ? slotOf(sch.time_slot) : (presetSlot || '午餐後'),
         dose: sch ? Number(sch.dose) : 1,
         days: sch ? Number(sch.days_per_week) : 7,
-        status: sch ? (sch.follows_id && sch.status !== ACTIVE ? '__follow__' : (STATUS_CHOICES.includes(sch.status) ? sch.status : (sch.status === ACTIVE ? ACTIVE : '暫停'))) : ACTIVE,
+        status: sch ? (sch.follows_id && sch.status !== ACTIVE && sch.status !== '暫停' ? '__follow__' : (STATUS_CHOICES.includes(sch.status) ? sch.status : (sch.status === ACTIVE ? ACTIVE : '暫停'))) : ACTIVE,
         follows: sch ? (sch.follows_id || '') : ''
       };
       const others = db.schedules.filter(x => x.member_id === cur.id && (!sch || x.id !== sch.id));
@@ -2989,9 +3078,11 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         const row = {
           member_id: cur.id, product_id: st.productId, time_slot: st.slot, dose: st.dose, days_per_week: st.days,
           status: st.status === '__follow__' ? '接續' : st.status,
-          follows_id: st.status === '__follow__' ? st.follows : null
+          follows_id: st.status === '__follow__' ? st.follows : (st.status === '暫停' && sch ? sch.follows_id || null : null)
         };
         closeModal();
+        // 暫停或恢復：先記下現在剩多少，才不會把停的那幾天也扣掉
+        if (sch && (sch.status === '暫停') !== (row.status === '暫停') && !await freezeFamily(groupKeyOf(cur), sch.product_id, row.status === '暫停' ? '暫停' : '恢復')) return;
         if (sch) await write(sb.from('schedules').update(row).eq('id', sch.id), '已更新排程');
         else await write(sb.from('schedules').insert(row), '已加入排程');
       });
@@ -3184,6 +3275,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     function openProxyItemModal(it) {
       if (!it && !ui.proxyGroup) { showToast('請先新增群組'); return; }
       const groupOpts = db.pgroups.map(g => `<option value="${g.id}" ${(it ? it.group_id : ui.proxyGroup) === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
+      const px = it && proxyMetrics(it), poff = !!(it && buyPref.pause[it.id]);
       openModal(it ? `編輯「${it.name}」` : '新增代購品項', `
         <form id="pi-form" class="space-y-3">
           <div class="grid grid-cols-2 gap-3">
@@ -3214,6 +3306,8 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
               <input id="pi-lead" type="number" min="0" max="90" value="${it ? it.lead_days : 7}" class="w-full text-sm border border-slate-200 rounded-xl px-3 py-2" />
             </div>
           </div>
+          ${px ? (Number(it.dose) > 0 || poff ? pauseBox(poff, poff ? `${buyPref.pause[it.id].slice(5).replace('-', '/')} 起停，恢復後今天起接著扣` : '剩的量不扣，也不提醒')
+            : '<p class="text-[11px] text-slate-500">用多少是 0，等於暫停；填回用量就會恢復。</p>') : ''}
           <div class="pt-2 border-t border-slate-100 space-y-2">
             <div class="text-xs font-bold text-slate-700">手動盤點（選填）<span class="font-normal text-slate-500">：知道對方現在剩多少時填，從這天起重算</span></div>
             <div class="grid grid-cols-2 gap-3">
@@ -3244,6 +3338,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         if (it) await write(sb.from('proxy_items').update(row).eq('id', it.id), '已更新品項');
         else await write(sb.from('proxy_items').insert(row), `已新增「${row.name}」`);
       });
+      if ($('btn-pause')) $('btn-pause').addEventListener('click', () => { closeModal(); pauseProxy(px, !poff); });
       if (it) $('pi-del').addEventListener('click', async e => {
         const b = e.currentTarget;
         if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = '確定刪除？紀錄會一起刪掉'; return; }
