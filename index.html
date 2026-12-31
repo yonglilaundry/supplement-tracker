@@ -842,7 +842,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // ==========================================
     // 0. 設定
     // ==========================================
-    const APP_VERSION = 'v5.3';
+    const APP_VERSION = 'v5.4';
     const SUPABASE_URL = "https://sowcehrsnkmqddbogscp.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvd2NlaHJzbmttcWRkYm9nc2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MjM5OTIsImV4cCI6MjExMjI5OTk5Mn0.1alJSj5MpSpC2FUUh-JHd_9xLQ_0RbZrDD0Yc3SV5ac";
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -1162,22 +1162,26 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
     // 4. 庫存計算
     // ==========================================
     // 從起點逐日扣用量；arrivals = [{d: 日數, q: 數量}]
-    // pausedFrom：從這天起暫停，之後不扣
-    function simulate(startNum, startPool, arrivals, rate, refNum, consumeFrom, pausedFrom) {
+    // pausedFrom：從這天起暫停，之後不扣；eat：consumeFrom 之前也有吃的日子 [從, 到)；回傳的 gaps 是中間吃完、還沒補上的日子
+    function simulate(startNum, startPool, arrivals, rate, refNum, consumeFrom, pausedFrom, eat) {
+      eat = eat || [];
+      const gaps = [];
       const arr = arrivals.slice().sort((a, b) => a.d - b.d);
       let pool = startPool, i = 0, lastEmpty = null, remainAtRef = null, runOut = null;
       const from = consumeFrom === undefined ? startNum : consumeFrom;
-      if (from === null) rate = 0;
+      if (from === null && !eat.length) rate = 0;
       const end = Math.max(refNum, from || 0) + 3650;
       for (let d = startNum; d <= end; d++) {
         while (i < arr.length && arr[i].d <= d) { pool += arr[i].q; i++; }
         if (d === refNum) remainAtRef = Math.max(0, pool);
         if (pausedFrom && d >= pausedFrom) { if (d >= refNum) break; continue; }
-        if (d < from) continue;
+        if (from === null && d >= refNum) break;
+        if ((from === null || d < from) && !eat.some(([a, b]) => d >= a && d < b)) continue;
         if (pool <= 0 && rate > 0) {
           if (d < refNum) { if (lastEmpty === null) lastEmpty = d; }
           else if (i >= arr.length || arr[i].d > d) { runOut = d; break; }
         } else if (d < refNum) {
+          if (lastEmpty !== null) gaps.push([lastEmpty, d]);
           lastEmpty = null;
         }
         if (rate <= 0 && d >= refNum) break;
@@ -1187,7 +1191,21 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       }
       if (remainAtRef === null) remainAtRef = Math.max(0, pool);
       if (remainAtRef <= 0 && lastEmpty !== null) runOut = lastEmpty;
-      return { remain: remainAtRef, runOut: runOut === null ? null : numToDate(runOut) };
+      return { remain: remainAtRef, runOut: runOut === null ? null : numToDate(runOut), gaps };
+    }
+    // 同一天的盤點：在「調整剩餘」存的是整組總數，最後一筆算數；一人一筆分開盤點的才相加
+    const TOTAL_NOTE = /^(多吃|少吃|實際數過|暫停$|恢復$|新增品項時填的)/;
+    function dayQty(rows) {
+      const sum = list => list.reduce((a, c) => a + Number(c.qty), 0);
+      if (rows.length < 2 || rows.some(c => !c.created_at)) return sum(rows);
+      const s = rows.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      const same = (a, b) => a.created_at === b.created_at;            // 同一批匯入的
+      const isTotal = c => TOTAL_NOTE.test(c.note || '');
+      if (isTotal(s[0])) return sum(s.filter(c => same(c, s[0])));
+      return sum(s.filter(c => {
+        const top = s.find(k => k.member_id === c.member_id);
+        return same(c, top) && !isTotal(c);
+      }));
     }
 
     function statusOf(daily, remain, runOut, lead) {
@@ -1233,9 +1251,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         const consumers = db.schedules.filter(x => x.follows_id && x.status !== '暫停' && x.product_id === s.product_id && Number(x.dose) > 0)
           .map(x => ({ x, mm: member(x.member_id) })).filter(o => o.mm && groupKeyOf(o.mm) === groupKeyOf(m))
           .map(o => ({ name: o.mm.name, daily: Number(o.x.dose) * Number(o.x.days_per_week) / 7 }));
-        const startNum = b1.remain !== null && b1.remain <= 0 ? dayNum(ui.refDate) : (b1.runOut ? dayNum(b1.runOut) : null);
+        const startNum = b1.remain !== null && b1.remain <= 0 ? dayNum(b1.emptyFrom || ui.refDate) : (b1.runOut ? dayNum(b1.runOut) : null);
         const b2 = list[i2];
-        list[i2] = { ...b2, ...bucketMetrics(b2, { consumers, consumeFrom: startNum }), chainPrev: b1.key, followSchedule: s };
+        list[i2] = { ...b2, ...bucketMetrics(b2, { consumers, consumeFrom: startNum, eat: b1.gaps }), chainPrev: b1.key, followSchedule: s };
         b1.chainNext = list[i2].key;
         b1.exhausted = b1.remain !== null && b1.remain <= 0;
       });
@@ -1288,19 +1306,34 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const pending = purchases.filter(r => !r.arrived_at);
       const arrivals = purchases.filter(r => r.arrived_at).map(r => ({ d: dayNum(r.arrived_at), q: Number(r.qty) * pillsOf(p) }));
 
-      let remain = null, runOut = null, baseline = null;
+      let remain = null, runOut = null, baseline = null, gaps = [], emptyFrom = null;
       const refNum = dayNum(ui.refDate);
       const validCounts = counts.filter(c => c.counted_on <= ui.refDate);
       if (validCounts.length) {
-        const last = validCounts.map(c => c.counted_on).sort().pop();
-        const qty = validCounts.filter(c => c.counted_on === last).reduce((a, c) => a + Number(c.qty), 0);
+        const dates = [...new Set(validCounts.map(c => c.counted_on))].sort();
+        const qtyOn = d => dayQty(validCounts.filter(c => c.counted_on === d));
+        const last = dates[dates.length - 1], qty = qtyOn(last);
         baseline = { date: last, qty };
         const after = arrivals.filter(a => a.d > dayNum(last));
         const cf = consumeFrom === null ? null : Math.max(dayNum(last) + 1, consumeFrom === undefined ? 0 : consumeFrom);
-        ({ remain, runOut } = simulate(dayNum(last), qty, after, daily, refNum, cf));
+        ({ remain, runOut, gaps } = simulate(dayNum(last), qty, after, daily, refNum, cf, undefined, (opt.eat || []).map(([f, t]) => [Math.max(f, dayNum(last) + 1), t])));
+        emptyFrom = runOut;
+        // 盤點是 0 顆：可能更早就吃完了，往前一次盤點或到貨推算
+        for (let k = dates.length - 1; k >= 0 && remain <= 0 && qtyOn(dates[k]) <= 0; k--) {
+          const d = dayNum(dates[k]), prev = k ? dayNum(dates[k - 1]) : null;
+          if (arrivals.some(a => a.d > d && a.d <= refNum)) break;
+          if (!emptyFrom) emptyFrom = numToDate(d + 1);
+          const got = arrivals.filter(a => a.d <= d && (prev === null || a.d > prev));
+          if (prev === null && !got.length) break;
+          const from = prev === null ? Math.min(...got.map(a => a.d)) : prev;
+          const pre = simulate(from, prev === null ? 0 : qtyOn(dates[k - 1]), got, daily, d, Math.max(prev === null ? from : prev + 1, consumeFrom || 0));
+          if (pre.remain > 0 || !pre.runOut) break;
+          emptyFrom = pre.runOut;
+        }
       } else if (arrivals.length) {
         const first = Math.min(...arrivals.map(a => a.d));
-        ({ remain, runOut } = simulate(first, 0, arrivals, daily, refNum, consumeFrom));
+        ({ remain, runOut, gaps } = simulate(first, 0, arrivals, daily, refNum, consumeFrom, undefined, opt.eat));
+        emptyFrom = runOut;
       }
 
       const priced = purchases.filter(r => Number(r.paid_unit_price) > 0 && pillsOf(p) > 0)
@@ -1311,7 +1344,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
 
       const st = statusOf(daily, remain, runOut, Number(p.lead_days ?? 7));
       return {
-        kind: 'family', product: p, consumers, daily, remain, runOut, baseline, pending,
+        kind: 'family', product: p, consumers, daily, remain, runOut, gaps, emptyFrom, baseline, pending,
         purchases, counts, unitPrice, lead: Number(p.lead_days ?? 7), ...st,
         pausedRows: st.status === 'paused' ? db.schedules.filter(s => s.product_id === b.productId && s.status === '暫停' && Number(s.dose) > 0 && inGroup(member(s.member_id))) : [],
         name: p.brand, category: p.category, ownerLabel: groupLabelOf(b.groupKey)
@@ -1932,7 +1965,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
       const g = getGroups().find(gr => gr.key === x.groupKey);
       const writable = g ? g.members.filter(canWrite) : [];
       const target = writable.find(m => db.schedules.some(s => s.member_id === m.id && s.product_id === p.id)) || writable[0];
-      const countsHtml = x.counts.length ? x.counts.slice().sort((a, b) => b.counted_on.localeCompare(a.counted_on)).map(c => `
+      const countsHtml = x.counts.length ? x.counts.slice().sort((a, b) => b.counted_on.localeCompare(a.counted_on) || String(b.created_at || '').localeCompare(String(a.created_at || ''))).map(c => `
         <div class="flex items-center justify-between gap-2 bg-slate-50 rounded-xl px-3 py-1.5 border border-slate-100 text-xs">
           <span>${c.counted_on} · 剩 ${num1(c.qty)} 顆 ${c.note ? '· ' + esc(c.note) : ''}</span>
           <button data-del-count="${c.id}" class="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i data-lucide="trash-2" class="w-3 h-3"></i></button>
@@ -2019,7 +2052,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           const q = newQty();
           if (q === null || (mode === 'delta' && x.remain === null)) { showToast('請填數量'); return; }
           const n = Number($('cnt-delta').value) || 0;
-          const auto = mode === 'delta' ? `${Number($('cnt-dir').value) < 0 ? '多吃' : '少吃'} ${n} 顆` : '';
+          const auto = mode === 'delta' ? `${Number($('cnt-dir').value) < 0 ? '多吃' : '少吃'} ${n} 顆` : '實際數過';
           const note = [auto, $('cnt-note').value.trim()].filter(Boolean).join('；');
           const row = { member_id: target.id, product_id: p.id, counted_on: mode === 'count' ? ($('cnt-date').value || ui.refDate) : todayStr(), qty: q, note };
           closeModal();
@@ -3087,7 +3120,9 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
         else await write(sb.from('schedules').insert(row), '已加入排程');
       });
       if (sch) $('sp-adjust').addEventListener('click', () => {
-        const it = allReminderItems().find(r => r.kind !== 'proxy' && r.product && r.product.id === sch.product_id && r.groupKey === groupKeyOf(cur));
+        const mine = r => r && r.product && r.product.id === sch.product_id && r.groupKey === groupKeyOf(cur);
+        const all = allReminderItems(), hit = all.find(r => mine(r.next));
+        const it = all.find(mine) || (hit && hit.next);
         if (!it) { showToast('這個品項還沒有庫存紀錄'); return; }
         closeModal(); openAdjustModal(it);
       });
@@ -4688,7 +4723,7 @@ body { padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
           }
         } else if (b.dataset.action === 'adjust') {
           if (x.kind === 'proxy') openProxyItemModal(x.item);
-          else openAdjustModal(x);
+          else openAdjustModal(eatingBucket(x));
         }
       });
 
